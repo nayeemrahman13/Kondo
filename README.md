@@ -1,0 +1,147 @@
+# Kondo
+
+**Kondo** is an open-source, 100% on-device macOS Downloads tagger and smart browser upload picker powered by Liquid AI's **`d1-2B`** decision model.
+
+No cloud APIs, no file uploads, and zero generative-LLM JSON parsing — Kondo runs single-pass, calibrated decision schemas locally on your Mac.
+
+## Core Features
+
+1. **Automatic Colored Finder Tagging**: Watches `~/Downloads` in the background, keeps your folder flat by default, applies multi-label macOS Finder Tags (including a red `Sensitive` tag for tax, banking, and credential files), preserves your original filenames unless you opt in to renaming generic files (like `IMG_4821.jpg`), and logs every action to a local SQLite ledger with 1-click Undo.
+2. **Smart Browser Upload Picker (`tag:Resumes` Auto-Filter + Floating Shelf)**: When you click an upload button in Chrome, Arc, Safari, or Firefox (such as *"Upload Resume"* or a Greenhouse/Lever/Workday apply page), Kondo detects the `NSOpenPanel`, auto-filters by the matching Finder Tag, and floats a 1-click file shelf above the dialog.
+3. **Quiet by Default**: Runs silently in the background with no menu bar icon unless you opt in, and never nags for Accessibility permission on reboot.
+
+---
+
+## Repository Structure
+
+This monorepo contains both the **native SwiftUI macOS app** and the **Python CLI**:
+
+- `macos-app/` — **Kondo.app** (Swift 6.2 / SwiftUI, `KondoCore`, `FSEvents` watcher, in-process Accessibility upload detector, and on-device `LiquidAI/d1-2B-GGUF` via `llama-server`).
+- `src/downloads_manager/` & `macos/` — **Kondo CLI** (`kondo` / `dm` alias, Python 3.12 via `uv`, `LiquidAI/d1-2B-MLX-8bit` via `mlx-vlm`, `launchd` `WatchPaths` background agent, and `UploadPickerHelper.app`).
+
+---
+
+## 1. Native macOS App (`macos-app/`)
+
+Requires macOS 15+ (Apple Silicon) and Xcode / Swift 6.2+.
+
+```bash
+cd macos-app
+
+# Run Swift Testing unit suite
+swift test
+
+# Build, sign (Developer ID if present in Keychain, else ad-hoc), and package Kondo.app + Kondo.dmg
+./scripts/build-app.sh --dmg
+```
+
+### Optional: Bundle `llama-server` for Zero-Dependency Distribution
+
+Kondo uses `LiquidAI/d1-2B-GGUF` (`d1-2B-Q4_K_M.gguf` + `mmproj-d1-2B-Q8_0.gguf`, downloaded on first launch into `~/Library/Application Support/Kondo/models/`) served locally by `llama-server`'s `/v1/systemone` endpoint.
+
+```bash
+# Install llama.cpp so build-app.sh bundles llama-server into Kondo.app/Contents/Helpers/
+brew install llama.cpp
+cd macos-app && ./scripts/build-app.sh --dmg
+```
+
+To notarize `Kondo.dmg` for public distribution:
+
+```bash
+xcrun notarytool submit macos-app/dist/Kondo.dmg --keychain-profile "AC_PASSWORD" --wait
+xcrun stapler staple macos-app/dist/Kondo.dmg
+```
+
+---
+
+## 2. Python CLI (`kondo` / `dm`)
+
+Powered by `LiquidAI/d1-2B-MLX-8bit` (`mlx-vlm`) on Apple Silicon. Both `kondo` and `dm` invoke the same CLI.
+
+### Quick Start
+
+```bash
+# 1. Install dependencies (Python 3.12 via uv)
+uv sync --python 3.12 --extra dev
+
+# 2. Run interactive onboarding (choose tagging/folder mode and rename policy)
+uv run kondo init ~/Downloads
+
+# 3. Or try a safe dry-run demo in ./sample_downloads
+uv run kondo demo ./sample_downloads
+```
+
+### Finder Tags & Smart Folders
+
+```bash
+# Dry-run or apply multi-label Finder Tags without moving files
+uv run kondo scan ~/Downloads --mode tags
+uv run kondo scan ~/Downloads --mode tags --apply
+
+# Inspect Finder Tags on files or find matches for a label
+uv run kondo tags list ~/Downloads
+uv run kondo tags find ~/Downloads Resumes
+
+# Generate Spotlight Smart Folders (.savedSearch) scoped to ~/Downloads
+uv run kondo tags smart-folders ~/Downloads
+
+# Undo the last operation
+uv run kondo undo ~/Downloads
+```
+
+### Browser Upload Picker & macOS Accessibility
+
+```bash
+# Test upload prediction directly from the CLI
+uv run kondo predict-upload --dir ~/Downloads --button "Upload Resume" --window "Apply - Greenhouse"
+
+# Build signed UploadPickerHelper.app and open macOS Accessibility settings
+uv run kondo picker grant
+
+# Install the background helper as a login LaunchAgent (no menubar icon by default; pass --menubar to show one)
+uv run kondo picker install ~/Downloads
+uv run kondo picker status
+```
+
+### Background Mode (On-Demand via macOS `launchd`)
+
+Rather than keeping Python and 2.2 GB of MLX weights resident in RAM, `kondo agent` uses macOS `launchd` `WatchPaths` (0 MB idle RAM):
+
+```bash
+# Snapshot existing ~/Downloads files without moving anything
+uv run kondo baseline ~/Downloads
+
+# Check for newly added files once
+uv run kondo process-new ~/Downloads --apply
+
+# Install the background LaunchAgent (dry-run by default; add --apply for automatic tagging/moves)
+uv run kondo agent install ~/Downloads --apply
+uv run kondo agent status ~/Downloads
+uv run kondo agent logs
+uv run kondo agent uninstall
+```
+
+### Default Taxonomy (16 Categories)
+
+`Resumes`, `Books & Papers`, `Photos`, `Screenshots`, `Design & Assets`, `Media & Recordings`, `Receipts & Bills`, `Finance & Legal`, `Dev & Config`, `Dev Docs & Specs`, `Data & Datasets`, `Calendar & Travel`, `Documents`, `Archives`, `Installers`, and `Review` (`other`).
+
+```bash
+# View or generate an editable ~/.config/downloads-manager/folders.toml
+uv run kondo taxonomy show
+uv run kondo taxonomy init
+```
+
+---
+
+## Tests
+
+```bash
+# Native Swift tests (KondoCore)
+cd macos-app && swift test
+
+# Python CLI fast unit tests (mock decision engine)
+uv run pytest -m "not integration"
+
+# Python CLI end-to-end integration test with real LiquidAI/d1-2B-MLX-8bit weights
+uv run pytest -m integration -s
+```

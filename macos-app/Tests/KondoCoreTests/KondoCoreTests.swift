@@ -1,0 +1,365 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import KondoCore
+import Testing
+import UniformTypeIdentifiers
+
+// MARK: - Helpers
+
+private func makeTempDir() throws -> URL {
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("kondo-tests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+private struct MockDecisionEngine: DecisionEngine {
+    let handler: @Sendable (String, [String: SystemOneQuestion], [String]) -> SystemOneResponse
+
+    func decide(
+        state: String,
+        questions: [String: SystemOneQuestion],
+        images: [String]
+    ) async throws -> SystemOneResponse {
+        handler(state, questions, images)
+    }
+}
+
+private func createSamplePDF(at url: URL) throws {
+    var mediaBox = CGRect(x: 0, y: 0, width: 300, height: 200)
+    guard let ctx = CGContext(url as CFURL, mediaBox: &mediaBox, nil) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    ctx.beginPDFPage(nil)
+    ctx.setFillColor(CGColor(red: 0.95, green: 0.95, blue: 0.95, alpha: 1))
+    ctx.fill(mediaBox)
+    ctx.endPDFPage()
+    ctx.closePDF()
+}
+
+private func createSampleJPEGWithEXIF(at url: URL) throws {
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+        data: nil,
+        width: 64,
+        height: 48,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    ctx.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+    guard let cgImage = ctx.makeImage(),
+          let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    let props: [CFString: Any] = [
+        kCGImagePropertyTIFFDictionary: [
+            kCGImagePropertyTIFFMake: "Apple",
+            kCGImagePropertyTIFFModel: "iPhone 16 Pro",
+        ],
+        kCGImagePropertyExifDictionary: [
+            kCGImagePropertyExifDateTimeOriginal: "2026:03:15 10:20:30",
+        ],
+    ]
+    CGImageDestinationAddImage(dest, cgImage, props as CFDictionary)
+    guard CGImageDestinationFinalize(dest) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+}
+
+// MARK: - Config Tests
+
+@Test func configDefaultsAndJSONRoundTrip() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let configURL = dir.appendingPathComponent("config.json")
+    let store = ConfigStore(fileURL: configURL)
+
+    var cfg = store.load()
+    #expect(cfg.mode == .tags)
+    #expect(cfg.onboardingCompleted == false)
+    #expect(cfg.showMenuBarIcon == false)
+    #expect(cfg.categories.count == 16)
+
+    cfg.mode = .both
+    cfg.onboardingCompleted = true
+    cfg.tagThreshold = 0.62
+    try store.save(cfg)
+
+    let reloaded = store.load()
+    #expect(reloaded == cfg)
+    #expect(reloaded.mode == .both)
+    #expect(reloaded.onboardingCompleted == true)
+}
+
+// MARK: - Finder Tags & Smart Folders Tests
+
+@Test func finderTagsApplyMergeAndRestore() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let fileURL = dir.appendingPathComponent("resume.pdf")
+    try Data("hello".utf8).write(to: fileURL)
+
+    try FinderTags.applyTags(["Work"], to: fileURL, colors: ["Work": .green], merge: false)
+    let before = FinderTags.readRawEntries(at: fileURL)
+    #expect(before == ["Work\n2"])
+
+    try FinderTags.applyTags(
+        ["Resumes", "Sensitive"],
+        to: fileURL,
+        colors: ["Resumes": .blue, "Sensitive": .red],
+        merge: true
+    )
+    let names = FinderTags.readTagNames(at: fileURL)
+    #expect(names == ["Work", "Resumes", "Sensitive"])
+    let raw = FinderTags.readRawEntries(at: fileURL)
+    #expect(raw.contains("Resumes\n4"))
+    #expect(raw.contains("Sensitive\n6"))
+
+    try FinderTags.restoreRawEntries(before, to: fileURL)
+    #expect(FinderTags.readRawEntries(at: fileURL) == ["Work\n2"])
+}
+
+@Test func smartFoldersSavedSearchCreation() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let scope = dir.appendingPathComponent("Downloads", isDirectory: true)
+    let dest = dir.appendingPathComponent("SmartFolders", isDirectory: true)
+    let created = try FinderTags.createSmartFolders(for: ["Resumes", "Receipts & Bills"], scopeURL: scope, destinationURL: dest)
+    #expect(created.count == 2)
+
+    let data = try Data(contentsOf: try #require(created.first))
+    let plist = try #require(PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any])
+    let rawQuery = try #require(plist["RawQuery"] as? String)
+    #expect(rawQuery.contains("Resumes"))
+}
+
+// MARK: - FileExtractor Tests
+
+@Test func fileExtractorHandlesPDFImagePlistProvisionAndText() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    // 1. PDF
+    let pdfURL = dir.appendingPathComponent("blank.pdf")
+    try createSamplePDF(at: pdfURL)
+    let pdfEvidence = FileExtractor.extract(from: pdfURL)
+    #expect(pdfEvidence.mimeType == "application/pdf")
+    #expect(pdfEvidence.notes.contains("PDF pages: 1"))
+    #expect(pdfEvidence.imageDataURL?.hasPrefix("data:image/jpeg;base64,") == true)
+
+    // 2. JPEG with EXIF
+    let jpgURL = dir.appendingPathComponent("IMG_4821.jpg")
+    try createSampleJPEGWithEXIF(at: jpgURL)
+    let jpgEvidence = FileExtractor.extract(from: jpgURL)
+    #expect(jpgEvidence.mimeType == "image/jpeg")
+    #expect(jpgEvidence.exifSummary["camera_model"] == "iPhone 16 Pro")
+    #expect(jpgEvidence.exifSummary["date_taken"] == "2026:03:15 10:20:30")
+    #expect(jpgEvidence.imageDataURL?.hasPrefix("data:image/jpeg;base64,") == true)
+
+    // 3. Binary & XML Plist
+    let plistURL = dir.appendingPathComponent("client_config.plist")
+    let plistDict: [String: Any] = ["CLIENT_ID": "abc-123", "BUNDLE_ID": "com.kondo.app"]
+    let binData = try PropertyListSerialization.data(fromPropertyList: plistDict, format: .binary, options: 0)
+    try binData.write(to: plistURL)
+    let plistEvidence = FileExtractor.extract(from: plistURL)
+    #expect(plistEvidence.mimeType == "application/x-bplist")
+    #expect(plistEvidence.textPreview.contains("CLIENT_ID: abc-123"))
+
+    // 4. CMS Provisioning Profile
+    let provURL = dir.appendingPathComponent("Doe.provisionprofile")
+    let xmlPlist = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0"><dict><key>AppIDName</key><string>Kondo Dev</string></dict></plist>
+    """
+    var cmsData = Data([0x30, 0x82, 0x01, 0x00])
+    cmsData.append(Data(xmlPlist.utf8))
+    cmsData.append(Data([0x00, 0x01, 0x02]))
+    try cmsData.write(to: provURL)
+    let provEvidence = FileExtractor.extract(from: provURL)
+    #expect(provEvidence.textPreview.contains("AppIDName: Kondo Dev"))
+
+    // 5. ICS & Markdown
+    let icsURL = dir.appendingPathComponent("flight.ics")
+    try Data("BEGIN:VCALENDAR\nSUMMARY:Flight SFO to NYC\nEND:VCALENDAR".utf8).write(to: icsURL)
+    let icsEvidence = FileExtractor.extract(from: icsURL)
+    #expect(icsEvidence.textPreview.contains("Flight SFO to NYC"))
+
+    let mdURL = dir.appendingPathComponent("SKILL.md")
+    try Data("# Write Swift\nModern Swift 6.2 guidance".utf8).write(to: mdURL)
+    let mdEvidence = FileExtractor.extract(from: mdURL)
+    #expect(mdEvidence.textPreview.contains("Modern Swift 6.2 guidance"))
+}
+
+// MARK: - Ledger Tests
+
+@Test func ledgerBaselineRecordAndUndo() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let dbURL = dir.appendingPathComponent("kondo.db")
+    let ledger = try Ledger(databaseURL: dbURL)
+
+    #expect(try await ledger.isBaselineInitialized() == false)
+
+    let existingFile = dir.appendingPathComponent("old.txt")
+    try Data("old".utf8).write(to: existingFile)
+    try await ledger.baselineFiles([existingFile])
+    #expect(try await ledger.isBaselineInitialized() == true)
+    #expect(try await ledger.isFileSeen(url: existingFile) == true)
+
+    // Apply move + tag and undo it
+    let srcFile = dir.appendingPathComponent("invoice.pdf")
+    let destDir = dir.appendingPathComponent("Receipts & Bills", isDirectory: true)
+    let destFile = destDir.appendingPathComponent("invoice.pdf")
+    try Data("receipt".utf8).write(to: srcFile)
+    try FinderTags.applyTags(["OriginalTag"], to: srcFile, colors: ["OriginalTag": .yellow], merge: false)
+    let prevRaw = FinderTags.readRawEntries(at: srcFile)
+
+    try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+    try FileManager.default.moveItem(at: srcFile, to: destFile)
+    try FinderTags.applyTags(["Receipts & Bills"], to: destFile, colors: ["Receipts & Bills": .green], merge: true)
+
+    _ = try await ledger.recordOperation(
+        sourcePath: srcFile.path,
+        destPath: destFile.path,
+        mode: "both",
+        categoryId: "receipts",
+        appliedTags: ["Receipts & Bills"],
+        previousRawTags: prevRaw,
+        confidence: 0.91,
+        source: "d1-2B"
+    )
+
+    let undone = try await ledger.undoLast(count: 1)
+    #expect(undone.count == 1)
+    #expect(undone.first?.status == "undone")
+    #expect(FileManager.default.fileExists(atPath: srcFile.path))
+    #expect(!FileManager.default.fileExists(atPath: destFile.path))
+    #expect(FinderTags.readRawEntries(at: srcFile) == prevRaw)
+}
+
+// MARK: - FileOrganizer Tests
+
+@Test func fileOrganizerTier0AndTagModeAndRenamePolicy() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let dbURL = dir.appendingPathComponent("kondo.db")
+    let ledger = try Ledger(databaseURL: dbURL)
+
+    // 1. Tier 0 .dmg rule
+    let dmgURL = dir.appendingPathComponent("Slack-4.40.dmg")
+    try Data("dmg".utf8).write(to: dmgURL)
+    let unusedEngine = MockDecisionEngine { _, _, _ in
+        Issue.record("Engine should not be called for Tier 0 installer")
+        return SystemOneResponse(answers: [:])
+    }
+    let tagConfig = KondoConfig(watchDirectoryPath: dir.path, mode: .tags)
+    let organizer = FileOrganizer(config: tagConfig)
+    let dmgPlan = try await organizer.plan(for: dmgURL, in: dir, engine: unusedEngine)
+    #expect(dmgPlan.categoryId == "installers")
+    #expect(dmgPlan.source == "rule")
+    #expect(dmgPlan.destinationPath == dmgURL.standardizedFileURL.path)
+
+    // 2. Multi-label tag mode + Sensitive tag, file stays in place
+    let w2URL = dir.appendingPathComponent("2025_W2_Acme.pdf")
+    try createSamplePDF(at: w2URL)
+    let taxEngine = MockDecisionEngine { _, _, _ in
+        SystemOneResponse(answers: [
+            "category": SystemOneAnswer(
+                choice: "finance_tax",
+                confidence: 0.94,
+                probabilities: ["finance_tax": 0.94, "receipts": 0.61, "documents": 0.12]
+            ),
+            "is_sensitive": SystemOneAnswer(confidence: 0.97, value: true),
+        ])
+    }
+    let w2Plan = try await organizer.plan(for: w2URL, in: dir, engine: taxEngine)
+    #expect(w2Plan.tags == ["Finance & Legal", "Receipts & Bills", "Sensitive"])
+    #expect(w2Plan.destinationPath == w2URL.standardizedFileURL.path)
+    _ = try await organizer.apply(plan: w2Plan, ledger: ledger)
+    #expect(FinderTags.readTagNames(at: w2URL) == ["Finance & Legal", "Receipts & Bills", "Sensitive"])
+
+    // 3. Both mode: preserves Doe.provisionprofile (allowRename=false), renames generic IMG_4821.jpg when photos allowRename=true
+    var bothConfig = KondoConfig(watchDirectoryPath: dir.path, mode: .both)
+    if let idx = bothConfig.categories.firstIndex(where: { $0.id == "photos" }) {
+        bothConfig.categories[idx].allowRename = true
+    }
+    let bothOrganizer = FileOrganizer(config: bothConfig)
+
+    let provURL = dir.appendingPathComponent("Doe.provisionprofile")
+    try Data("profile".utf8).write(to: provURL)
+    let devEngine = MockDecisionEngine { _, _, _ in
+        SystemOneResponse(answers: [
+            "category": SystemOneAnswer(choice: "dev_config", confidence: 0.95, probabilities: ["dev_config": 0.95]),
+            "is_sensitive": SystemOneAnswer(confidence: 0.80, value: true),
+        ])
+    }
+    let provPlan = try await bothOrganizer.plan(for: provURL, in: dir, engine: devEngine)
+    #expect(URL(fileURLWithPath: provPlan.destinationPath).lastPathComponent == "Doe.provisionprofile")
+    #expect(provPlan.renamed == false)
+
+    let imgURL = dir.appendingPathComponent("IMG_4821.jpg")
+    try createSampleJPEGWithEXIF(at: imgURL)
+    let photoEngine = MockDecisionEngine { _, questions, _ in
+        if questions["subject"] != nil {
+            return SystemOneResponse(answers: [
+                "subject": SystemOneAnswer(choice: "travel_landscape", confidence: 0.89),
+            ])
+        }
+        return SystemOneResponse(answers: [
+            "category": SystemOneAnswer(choice: "photos", confidence: 0.93, probabilities: ["photos": 0.93]),
+            "is_sensitive": SystemOneAnswer(confidence: 0.95, value: false),
+        ])
+    }
+    let imgPlan = try await bothOrganizer.plan(for: imgURL, in: dir, engine: photoEngine)
+    #expect(imgPlan.renamed == true)
+    #expect(URL(fileURLWithPath: imgPlan.destinationPath).lastPathComponent == "Photos_travel_landscape_2026-03-15.jpg")
+}
+
+// MARK: - UploadPredictor Tests
+
+@Test func uploadPredictorRulesAndFileRanking() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let resume1 = dir.appendingPathComponent("Alex_Resume_2026.pdf")
+    let receipt1 = dir.appendingPathComponent("Uber_Receipt.pdf")
+    try Data("resume".utf8).write(to: resume1)
+    try Data("receipt".utf8).write(to: receipt1)
+    try FinderTags.applyTags(["Resumes"], to: resume1, colors: ["Resumes": .blue])
+    try FinderTags.applyTags(["Receipts & Bills"], to: receipt1, colors: ["Receipts & Bills": .green])
+
+    // 1. Button label match
+    let btnPred = await UploadPredictor.predict(
+        context: UploadContext(buttonLabel: "Upload Resume", windowTitle: "Portal", appName: "Chrome"),
+        watchDirectoryURL: dir
+    )
+    #expect(btnPred.tags == ["Resumes"])
+    #expect(btnPred.source == "rule")
+    #expect(btnPred.matchedFiles.map(\.name) == ["Alex_Resume_2026.pdf"])
+
+    // 2. Greenhouse ATS URL beats generic "Form" in window title
+    let atsPred = await UploadPredictor.predict(
+        context: UploadContext(
+            buttonLabel: "Attach",
+            windowTitle: "Application Form - Acme",
+            appName: "Arc",
+            pageURL: "https://boards.greenhouse.io/acme/jobs/12345"
+        ),
+        watchDirectoryURL: dir
+    )
+    #expect(atsPred.tags == ["Resumes"])
+    #expect(atsPred.source == "rule")
+    #expect(atsPred.matchedFiles.first?.name == "Alex_Resume_2026.pdf")
+}

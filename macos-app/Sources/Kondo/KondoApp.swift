@@ -1,0 +1,139 @@
+import AppKit
+import Foundation
+import KondoCore
+import SwiftUI
+
+final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let state = AppState()
+    private var onboardingWindow: NSWindow?
+    private var settingsWindow: NSWindow?
+    private var statusItem: NSStatusItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        updateMenuBarItem(visible: state.config.showMenuBarIcon)
+
+        if state.config.onboardingCompleted {
+            NSApp.setActivationPolicy(.accessory)
+            state.startServices()
+        } else {
+            NSApp.setActivationPolicy(.regular)
+            showOnboardingWindow()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if state.config.onboardingCompleted {
+            showSettingsWindow()
+        } else {
+            showOnboardingWindow()
+        }
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        state.shutdownServices()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSWindow else { return }
+        if closed === onboardingWindow {
+            onboardingWindow = nil
+        } else if closed === settingsWindow {
+            settingsWindow = nil
+        }
+        if onboardingWindow == nil && settingsWindow == nil {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    private func showOnboardingWindow() {
+        if let existing = onboardingWindow {
+            NSApp.setActivationPolicy(.regular)
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let rootView = OnboardingView(state: state) { [weak self] in
+            self?.onboardingWindow?.close()
+            self?.onboardingWindow = nil
+            self?.updateMenuBarItem(visible: self?.state.config.showMenuBarIcon ?? false)
+            NSApp.setActivationPolicy(.accessory)
+        }
+        let hosting = NSHostingController(rootView: rootView)
+        let window = NSWindow(contentViewController: hosting)
+        window.title = "Welcome to Kondo"
+        window.styleMask = [.titled, .closable]
+        window.center()
+        window.delegate = self
+        onboardingWindow = window
+
+        NSApp.setActivationPolicy(.regular)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func showSettingsWindow() {
+        if let existing = settingsWindow {
+            NSApp.setActivationPolicy(.regular)
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let rootView = SettingsView(state: state) { [weak self] showIcon in
+            self?.updateMenuBarItem(visible: showIcon)
+        }
+        let hosting = NSHostingController(rootView: rootView)
+        let window = NSWindow(contentViewController: hosting)
+        window.title = "Kondo Settings"
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.center()
+        window.delegate = self
+        settingsWindow = window
+
+        NSApp.setActivationPolicy(.regular)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func updateMenuBarItem(visible: Bool) {
+        if visible {
+            if statusItem == nil {
+                let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+                item.button?.image = NSImage(systemSymbolName: "tag.fill", accessibilityDescription: "Kondo")
+                let menu = NSMenu()
+                let settingsItem = NSMenuItem(title: "Open Kondo Settings…", action: #selector(showSettingsWindow), keyEquivalent: ",")
+                settingsItem.target = self
+                menu.addItem(settingsItem)
+                menu.addItem(.separator())
+                let quitItem = NSMenuItem(title: "Quit Kondo", action: #selector(quitApp), keyEquivalent: "q")
+                quitItem.target = self
+                menu.addItem(quitItem)
+                item.menu = menu
+                statusItem = item
+            }
+        } else if let existing = statusItem {
+            NSStatusBar.system.removeStatusItem(existing)
+            statusItem = nil
+        }
+    }
+
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
+    }
+}
+
+@main
+struct KondoMain {
+    static func main() {
+        if CommandLine.arguments.contains("--check-only") {
+            print("ok")
+            return
+        }
+        let app = NSApplication.shared
+        let delegate = KondoAppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+}

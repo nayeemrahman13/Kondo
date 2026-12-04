@@ -1,0 +1,399 @@
+import Foundation
+import OSLog
+
+public enum SystemOneQuestion: Encodable, Sendable {
+    case choice(instructions: String, criteria: [String: String])
+    case noul(instructions: String)
+    case score(instructions: String, min: Double, max: Double)
+
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case instructions
+        case criteria
+        case min
+        case max
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .choice(let instructions, let criteria):
+            try container.encode("choice", forKey: .type)
+            try container.encode(instructions, forKey: .instructions)
+            try container.encode(criteria, forKey: .criteria)
+        case .noul(let instructions):
+            try container.encode("noul", forKey: .type)
+            try container.encode(instructions, forKey: .instructions)
+        case .score(let instructions, let minVal, let maxVal):
+            try container.encode("score", forKey: .type)
+            try container.encode(instructions, forKey: .instructions)
+            try container.encode(minVal, forKey: .min)
+            try container.encode(maxVal, forKey: .max)
+        }
+    }
+}
+
+public struct SystemOneRequest: Encodable, Sendable {
+    public let state: String
+    public let questions: [String: SystemOneQuestion]
+    public let images: [String]?
+
+    public init(state: String, questions: [String: SystemOneQuestion], images: [String]? = nil) {
+        self.state = state
+        self.questions = questions
+        self.images = images
+    }
+}
+
+public struct SystemOneAnswer: Decodable, Sendable, Equatable {
+    public let choice: String?
+    public let confidence: Double?
+    public let probabilities: [String: Double]?
+    public let value: Bool?
+    public let score: Double?
+
+    public init(
+        choice: String? = nil,
+        confidence: Double? = nil,
+        probabilities: [String: Double]? = nil,
+        value: Bool? = nil,
+        score: Double? = nil
+    ) {
+        self.choice = choice
+        self.confidence = confidence
+        self.probabilities = probabilities
+        self.value = value
+        self.score = score
+    }
+}
+
+public struct SystemOneResponse: Decodable, Sendable, Equatable {
+    public let answers: [String: SystemOneAnswer]
+    public let latencyMs: Double?
+
+    public init(answers: [String: SystemOneAnswer], latencyMs: Double? = nil) {
+        self.answers = answers
+        self.latencyMs = latencyMs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case answers
+        case latencyMs = "latency_ms"
+    }
+}
+
+public protocol DecisionEngine: Sendable {
+    func decide(
+        state: String,
+        questions: [String: SystemOneQuestion],
+        images: [String]
+    ) async throws -> SystemOneResponse
+}
+
+public struct ModelFileSpec: Sendable, Equatable {
+    public let fileName: String
+    public let downloadURL: URL
+    public let expectedBytes: Int64
+
+    public init(fileName: String, downloadURL: URL, expectedBytes: Int64) {
+        self.fileName = fileName
+        self.downloadURL = downloadURL
+        self.expectedBytes = expectedBytes
+    }
+}
+
+public enum ModelSpec {
+    public static let modelFile = ModelFileSpec(
+        fileName: "d1-2B-Q4_K_M.gguf",
+        downloadURL: URL(string: "https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/main/d1-2B-Q4_K_M.gguf")!,
+        expectedBytes: 1_153_000_000
+    )
+
+    public static let mmprojFile = ModelFileSpec(
+        fileName: "mmproj-d1-2B-Q8_0.gguf",
+        downloadURL: URL(string: "https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/main/mmproj-d1-2B-Q8_0.gguf")!,
+        expectedBytes: 212_900_000
+    )
+
+    public static let allFiles: [ModelFileSpec] = [modelFile, mmprojFile]
+    public static let totalExpectedBytes: Int64 = modelFile.expectedBytes + mmprojFile.expectedBytes
+}
+
+public struct ModelDownloadProgress: Sendable, Equatable {
+    public let currentFile: String
+    public let bytesDownloaded: Int64
+    public let totalBytes: Int64
+
+    public var fractionCompleted: Double {
+        guard totalBytes > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(bytesDownloaded) / Double(totalBytes)))
+    }
+}
+
+public enum DecisionEngineError: Error, LocalizedError, Sendable {
+    case binaryNotFound
+    case modelNotDownloaded
+    case serverStartFailed(String)
+    case httpError(Int, String)
+    case downloadFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .binaryNotFound:
+            "llama-server binary not found. Bundle llama-server in Kondo.app or install via Homebrew (brew install llama.cpp)."
+        case .modelNotDownloaded:
+            "LiquidAI d1-2B model files are not downloaded yet."
+        case .serverStartFailed(let msg):
+            "Failed to start local d1-2B server: \(msg)"
+        case .httpError(let code, let body):
+            "d1-2B server returned HTTP \(code): \(body)"
+        case .downloadFailed(let msg):
+            "Model download failed: \(msg)"
+        }
+    }
+}
+
+public actor ModelManager {
+    public let modelsDirectory: URL
+
+    public init(modelsDirectory: URL = KondoPaths.modelsDirectory) {
+        self.modelsDirectory = modelsDirectory
+    }
+
+    public var modelFileURL: URL {
+        modelsDirectory.appendingPathComponent(ModelSpec.modelFile.fileName)
+    }
+
+    public var mmprojFileURL: URL {
+        modelsDirectory.appendingPathComponent(ModelSpec.mmprojFile.fileName)
+    }
+
+    public func isModelReady() -> Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: modelFileURL.path) && fm.fileExists(atPath: mmprojFileURL.path)
+    }
+
+    public func downloadModels(
+        onProgress: @escaping @Sendable (ModelDownloadProgress) -> Void
+    ) async throws {
+        try FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
+
+        var completedBytes: Int64 = 0
+        for spec in ModelSpec.allFiles {
+            let dest = modelsDirectory.appendingPathComponent(spec.fileName)
+            if FileManager.default.fileExists(atPath: dest.path) {
+                let attrs = (try? FileManager.default.attributesOfItem(atPath: dest.path)) ?? [:]
+                completedBytes += (attrs[.size] as? NSNumber)?.int64Value ?? spec.expectedBytes
+                onProgress(ModelDownloadProgress(
+                    currentFile: spec.fileName,
+                    bytesDownloaded: completedBytes,
+                    totalBytes: ModelSpec.totalExpectedBytes
+                ))
+                continue
+            }
+
+            let partURL = modelsDirectory.appendingPathComponent("\(spec.fileName).part")
+            try? FileManager.default.removeItem(at: partURL)
+            FileManager.default.createFile(atPath: partURL.path, contents: nil)
+
+            let (bytesStream, response) = try await URLSession.shared.bytes(from: spec.downloadURL)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                throw DecisionEngineError.downloadFailed("HTTP error downloading \(spec.fileName)")
+            }
+            let expectedLength = http.expectedContentLength > 0 ? http.expectedContentLength : spec.expectedBytes
+            let totalTarget = max(ModelSpec.totalExpectedBytes, completedBytes + expectedLength)
+
+            let handle = try FileHandle(forWritingTo: partURL)
+            defer { try? handle.close() }
+
+            var buffer = Data()
+            buffer.reserveCapacity(262_144)
+            var fileDownloaded: Int64 = 0
+            var lastReported: Int64 = 0
+
+            for try await byte in bytesStream {
+                buffer.append(byte)
+                if buffer.count >= 262_144 {
+                    try handle.write(contentsOf: buffer)
+                    fileDownloaded += Int64(buffer.count)
+                    buffer.removeAll(keepingCapacity: true)
+                    if fileDownloaded - lastReported >= 1_048_576 {
+                        lastReported = fileDownloaded
+                        onProgress(ModelDownloadProgress(
+                            currentFile: spec.fileName,
+                            bytesDownloaded: completedBytes + fileDownloaded,
+                            totalBytes: totalTarget
+                        ))
+                    }
+                }
+            }
+            if !buffer.isEmpty {
+                try handle.write(contentsOf: buffer)
+                fileDownloaded += Int64(buffer.count)
+            }
+            try handle.close()
+
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.moveItem(at: partURL, to: dest)
+            completedBytes += fileDownloaded
+            onProgress(ModelDownloadProgress(
+                currentFile: spec.fileName,
+                bytesDownloaded: completedBytes,
+                totalBytes: max(totalTarget, completedBytes)
+            ))
+        }
+    }
+}
+
+public actor LlamaServerEngine: DecisionEngine {
+    private static let logger = Logger(subsystem: "com.kondo.app", category: "LlamaServerEngine")
+
+    private let modelsDirectory: URL
+    private let port: Int
+    private let idleTimeoutSeconds: Double
+    private var process: Process?
+    private var idleTask: Task<Void, Never>?
+
+    public init(
+        modelsDirectory: URL = KondoPaths.modelsDirectory,
+        port: Int = 18_421,
+        idleTimeoutSeconds: Double = 300
+    ) {
+        self.modelsDirectory = modelsDirectory
+        self.port = port
+        self.idleTimeoutSeconds = idleTimeoutSeconds
+    }
+
+    public static func locateLlamaServerBinary() -> URL? {
+        let fm = FileManager.default
+        if let bundleHelpers = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/llama-server") as URL?,
+           fm.isExecutableFile(atPath: bundleHelpers.path) {
+            return bundleHelpers
+        }
+        let candidates = [
+            "/opt/homebrew/bin/llama-server",
+            "/usr/local/bin/llama-server",
+        ]
+        for path in candidates where fm.isExecutableFile(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
+            for dir in pathEnv.split(separator: ":") {
+                let candidate = "\(dir)/llama-server"
+                if fm.isExecutableFile(atPath: candidate) {
+                    return URL(fileURLWithPath: candidate)
+                }
+            }
+        }
+        return nil
+    }
+
+    public func decide(
+        state: String,
+        questions: [String: SystemOneQuestion],
+        images: [String] = []
+    ) async throws -> SystemOneResponse {
+        try await ensureRunning()
+        scheduleIdleShutdown()
+
+        let url = URL(string: "http://127.0.0.1:\(port)/v1/systemone")!
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 60
+
+        let payload = SystemOneRequest(
+            state: state,
+            questions: questions,
+            images: images.isEmpty ? nil : images
+        )
+        req.httpBody = try JSONEncoder().encode(payload)
+
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw DecisionEngineError.serverStartFailed("Non-HTTP response from llama-server")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw DecisionEngineError.httpError(http.statusCode, body)
+        }
+        return try JSONDecoder().decode(SystemOneResponse.self, from: data)
+    }
+
+    public func shutdown() {
+        idleTask?.cancel()
+        idleTask = nil
+        if let proc = process, proc.isRunning {
+            proc.terminate()
+            proc.waitUntilExit()
+        }
+        process = nil
+    }
+
+    private func ensureRunning() async throws {
+        if let proc = process, proc.isRunning {
+            return
+        }
+        guard let binary = Self.locateLlamaServerBinary() else {
+            throw DecisionEngineError.binaryNotFound
+        }
+        let modelURL = modelsDirectory.appendingPathComponent(ModelSpec.modelFile.fileName)
+        let mmprojURL = modelsDirectory.appendingPathComponent(ModelSpec.mmprojFile.fileName)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: modelURL.path), fm.fileExists(atPath: mmprojURL.path) else {
+            throw DecisionEngineError.modelNotDownloaded
+        }
+
+        let proc = Process()
+        proc.executableURL = binary
+        proc.arguments = [
+            "-m", modelURL.path,
+            "--mmproj", mmprojURL.path,
+            "--host", "127.0.0.1",
+            "--port", "\(port)",
+            "-b", "8192",
+            "-ub", "8192",
+        ]
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+
+        do {
+            try proc.run()
+        } catch {
+            throw DecisionEngineError.serverStartFailed(error.localizedDescription)
+        }
+        self.process = proc
+
+        let healthURL = URL(string: "http://127.0.0.1:\(port)/health")!
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            if !proc.isRunning {
+                self.process = nil
+                throw DecisionEngineError.serverStartFailed("llama-server exited early with status \(proc.terminationStatus)")
+            }
+            if let (_, resp) = try? await URLSession.shared.data(from: healthURL),
+               let http = resp as? HTTPURLResponse,
+               http.statusCode == 200 {
+                Self.logger.info("llama-server healthy on port \(self.port)")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+
+        shutdown()
+        throw DecisionEngineError.serverStartFailed("Timed out waiting for llama-server /health")
+    }
+
+    private func scheduleIdleShutdown() {
+        idleTask?.cancel()
+        let timeout = idleTimeoutSeconds
+        idleTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(timeout))
+            guard !Task.isCancelled else { return }
+            await self?.shutdown()
+        }
+    }
+}
