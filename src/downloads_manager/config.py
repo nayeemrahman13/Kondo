@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import tomllib
 from dataclasses import dataclass, field
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -19,120 +21,43 @@ class FolderSpec:
     allow_rename: bool = False
 
 
-DEFAULT_FOLDERS: tuple[FolderSpec, ...] = (
-    FolderSpec(
-        id="resumes",
-        dir_name="Resumes",
-        description="Resumes, CVs, cover letters, job descriptions, and interview presentations or portfolios",
-        tag_color="blue",
-        allow_rename=True,
-    ),
-    FolderSpec(
-        id="books_papers",
-        dir_name="Books & Papers",
-        description="Ebooks (.epub, .azw3, .mobi), novels, textbooks, and academic research papers",
-        tag_color="blue",
-        allow_rename=True,
-    ),
-    FolderSpec(
-        id="photos",
-        dir_name="Photos",
-        description="Camera photos, JPEG/HEIC pictures, portraits, pets, landscapes, travel, or food (not screenshots or ID/insurance cards)",
-        tag_color="purple",
-        allow_rename=True,
-    ),
-    FolderSpec(
-        id="screenshots",
-        dir_name="Screenshots",
-        description="OS screenshots, screen captures, terminal/IDE/browser/app UI captures",
-        tag_color="gray",
-        allow_rename=True,
-    ),
-    FolderSpec(
-        id="design_assets",
-        dir_name="Design & Assets",
-        description="Vector graphics (.svg), icons, logos, diagrams, UI design assets, and fonts",
-        tag_color="purple",
-        allow_rename=False,
-    ),
-    FolderSpec(
-        id="media_recordings",
-        dir_name="Media & Recordings",
-        description="Video files (.mp4, .mov), audio recordings (.m4a, .mp3, .wav), Zoom/Loom recordings, and subtitle/transcript files (.vtt, .srt)",
-        tag_color="orange",
-        allow_rename=False,
-    ),
-    FolderSpec(
-        id="receipts",
-        dir_name="Receipts & Bills",
-        description="Purchase receipts, invoices, utility bills, order confirmations, and payment summaries",
-        tag_color="green",
-        allow_rename=True,
-    ),
-    FolderSpec(
-        id="finance_tax",
-        dir_name="Finance & Legal",
-        description="Tax forms (W-2, W-9, 1099), bank or wire details, pay stubs, contracts, legal agreements, and health or auto insurance cards/policies",
-        tag_color="red",
-        allow_rename=True,
-    ),
-    FolderSpec(
-        id="dev_config",
-        dir_name="Dev & Config",
-        description="Credentials, OAuth/API client configs (.plist), Apple provisioning profiles (.provisionprofile), recovery keys/codes, certificates, and .env config files",
-        tag_color="orange",
-        allow_rename=False,
-    ),
-    FolderSpec(
-        id="dev_docs",
-        dir_name="Dev Docs & Specs",
-        description="Technical documentation, Markdown docs/specs (.md), AI skill files (SKILL.md), llms.txt/llms-full.md, and saved API docs (.html)",
-        tag_color="blue",
-        allow_rename=False,
-    ),
-    FolderSpec(
-        id="data_datasets",
-        dir_name="Data & Datasets",
-        description="Structured data files: CSV spreadsheets, JSON/JSONL datasets, evaluation logs, fixtures, and tabular exports",
-        tag_color="green",
-        allow_rename=False,
-    ),
-    FolderSpec(
-        id="calendar_travel",
-        dir_name="Calendar & Travel",
-        description="Calendar invites (.ics), appointment files, flight schedules, itineraries, and boarding passes",
-        tag_color="yellow",
-        allow_rename=False,
-    ),
-    FolderSpec(
-        id="documents",
-        dir_name="Documents",
-        description="General business documents, slide decks, strategy presentations, memos, manuals, and administrative forms not matching specific categories above",
-        tag_color="gray",
-        allow_rename=True,
-    ),
-    FolderSpec(
-        id="archives",
-        dir_name="Archives",
-        description="Compressed archives (.zip, .tar, .gz, .7z), source repo zips, and data export bundles",
-        tag_color="gray",
-        allow_rename=False,
-    ),
-    FolderSpec(
-        id="installers",
-        dir_name="Installers",
-        description="Application installers, macOS disk images (.dmg, .pkg), ISO disk images (.iso), and executables (.exe, .msi)",
-        tag_color="none",
-        allow_rename=False,
-    ),
-    FolderSpec(
-        id="other",
-        dir_name="Review",
-        description="Unclassifiable or miscellaneous files that do not fit any specific category above",
-        tag_color="yellow",
-        allow_rename=False,
-    ),
+_SHARED_CATEGORIES_REPO_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "macos-app"
+    / "Sources"
+    / "KondoCore"
+    / "Resources"
+    / "categories.json"
 )
+
+
+def _read_shared_categories_json() -> str:
+    pkg_resource = resources.files("downloads_manager").joinpath("categories.json")
+    if pkg_resource.is_file():
+        return pkg_resource.read_text(encoding="utf-8")
+    if _SHARED_CATEGORIES_REPO_PATH.is_file():
+        return _SHARED_CATEGORIES_REPO_PATH.read_text(encoding="utf-8")
+    raise FileNotFoundError(
+        "Could not locate shared categories.json in package resources or "
+        f"{_SHARED_CATEGORIES_REPO_PATH}"
+    )
+
+
+def _load_default_folders() -> tuple[FolderSpec, ...]:
+    raw_items = json.loads(_read_shared_categories_json())
+    return tuple(
+        FolderSpec(
+            id=str(item["id"]),
+            dir_name=str(item["dir_name"]),
+            description=str(item["description"]),
+            tag_color=str(item.get("tag_color", "none")),
+            allow_rename=bool(item.get("allow_rename", False)),
+        )
+        for item in raw_items
+    )
+
+
+DEFAULT_FOLDERS: tuple[FolderSpec, ...] = _load_default_folders()
 
 TEMP_EXTENSIONS: frozenset[str] = frozenset(
     {".crdownload", ".part", ".download", ".tmp", ".opdownload", ".filepart"}
@@ -328,14 +253,8 @@ def load_manager_config(
                 for item in raw_folders
             ]
             if not any(f.id == "other" for f in parsed_folders):
-                parsed_folders.append(
-                    FolderSpec(
-                        id="other",
-                        dir_name="Review",
-                        description="Unclassifiable or miscellaneous files that do not fit any specific category above",
-                        tag_color="yellow",
-                    )
-                )
+                default_other = next(f for f in DEFAULT_FOLDERS if f.id == "other")
+                parsed_folders.append(default_other)
             cfg.folders = tuple(parsed_folders)
 
     for key, val in overrides.items():

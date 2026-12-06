@@ -98,6 +98,24 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
     #expect(reloaded.onboardingCompleted == true)
 }
 
+@Test func defaultCategoriesLoadedFromBundledJSON() throws {
+    let url = try #require(CategorySpec.categoriesResourceURL)
+    let data = try Data(contentsOf: url)
+    let object = try JSONSerialization.jsonObject(with: data)
+    let raw = try #require(object as? [[String: Any]])
+    let defaults = CategorySpec.defaultCategories
+
+    #expect(defaults.count == raw.count)
+    #expect(defaults.count == 16)
+    for (spec, entry) in zip(defaults, raw) {
+        #expect(spec.id == entry["id"] as? String)
+        #expect(spec.displayName == entry["dir_name"] as? String)
+        #expect(spec.description == entry["description"] as? String)
+        #expect(spec.tagColor.rawValue == entry["tag_color"] as? String)
+        #expect(spec.allowRename == false)
+    }
+}
+
 // MARK: - Finder Tags & Smart Folders Tests
 
 @Test func finderTagsApplyMergeAndRestore() throws {
