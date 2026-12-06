@@ -1,0 +1,114 @@
+[
+  {
+    "id": "resumes",
+    "dir_name": "Resumes",
+    "description": "Resumes, CVs, cover letters, job descriptions, and interview presentations or portfolios",
+    "tag_color": "blue",
+    "allow_rename": true
+  },
+  {
+    "id": "books_papers",
+    "dir_name": "Books & Papers",
+    "description": "Ebooks (.epub, .azw3, .mobi), novels, textbooks, and academic research papers",
+    "tag_color": "blue",
+    "allow_rename": true
+  },
+  {
+    "id": "photos",
+    "dir_name": "Photos",
+    "description": "Camera photos, JPEG/HEIC pictures, portraits, pets, landscapes, travel, or food (not screenshots or ID/insurance cards)",
+    "tag_color": "purple",
+    "allow_rename": true
+  },
+  {
+    "id": "screenshots",
+    "dir_name": "Screenshots",
+    "description": "OS screenshots, screen captures, terminal/IDE/browser/app UI captures",
+    "tag_color": "gray",
+    "allow_rename": true
+  },
+  {
+    "id": "design_assets",
+    "dir_name": "Design & Assets",
+    "description": "Vector graphics (.svg), icons, logos, diagrams, UI design assets, and fonts",
+    "tag_color": "purple",
+    "allow_rename": false
+  },
+  {
+    "id": "media_recordings",
+    "dir_name": "Media & Recordings",
+    "description": "Video files (.mp4, .mov), audio recordings (.m4a, .mp3, .wav), Zoom/Loom recordings, and subtitle/transcript files (.vtt, .srt)",
+    "tag_color": "orange",
+    "allow_rename": false
+  },
+  {
+    "id": "receipts",
+    "dir_name": "Receipts & Bills",
+    "description": "Purchase receipts, invoices, utility bills, order confirmations, and payment summaries",
+    "tag_color": "green",
+    "allow_rename": true
+  },
+  {
+    "id": "finance_tax",
+    "dir_name": "Finance & Legal",
+    "description": "Tax forms (W-2, W-9, 1099), bank or wire details, pay stubs, contracts, legal agreements, and health or auto insurance cards/policies",
+    "tag_color": "red",
+    "allow_rename": true
+  },
+  {
+    "id": "dev_config",
+    "dir_name": "Dev & Config",
+    "description": "Credentials, OAuth/API client configs (.plist), Apple provisioning profiles (.provisionprofile), recovery keys/codes, certificates, and .env config files",
+    "tag_color": "orange",
+    "allow_rename": false
+  },
+  {
+    "id": "dev_docs",
+    "dir_name": "Dev Docs & Specs",
+    "description": "Technical documentation, Markdown docs/specs (.md), AI skill files (SKILL.md), llms.txt/llms-full.md, and saved API docs (.html)",
+    "tag_color": "blue",
+    "allow_rename": false
+  },
+  {
+    "id": "data_datasets",
+    "dir_name": "Data & Datasets",
+    "description": "Structured data files: CSV spreadsheets, JSON/JSONL datasets, evaluation logs, fixtures, and tabular exports",
+    "tag_color": "green",
+    "allow_rename": false
+  },
+  {
+    "id": "calendar_travel",
+    "dir_name": "Calendar & Travel",
+    "description": "Calendar invites (.ics), appointment files, flight schedules, itineraries, and boarding passes",
+    "tag_color": "yellow",
+    "allow_rename": false
+  },
+  {
+    "id": "documents",
+    "dir_name": "Documents",
+    "description": "General business documents, slide decks, strategy presentations, memos, manuals, and administrative forms not matching specific categories above",
+    "tag_color": "gray",
+    "allow_rename": true
+  },
+  {
+    "id": "archives",
+    "dir_name": "Archives",
+    "description": "Compressed archives (.zip, .tar, .gz, .7z), source repo zips, and data export bundles",
+    "tag_color": "gray",
+    "allow_rename": false
+  },
+  {
+    "id": "installers",
+    "dir_name": "Installers",
+    "description": "Application installers, macOS disk images (.dmg, .pkg), ISO disk images (.iso), and executables (.exe, .msi)",
+    "tag_color": "none",
+    "allow_rename": false
+  },
+  {
+    "id": "other",
+    "dir_name": "Review",
+    "description": "Unclassifiable or miscellaneous files that do not fit any specific category above",
+    "tag_color": "yellow",
+    "allow_rename": false
+  }
+]

@@ -5,7 +5,10 @@ from __future__ import annotations
 import os
 import plistlib
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 from downloads_manager.config import DEFAULT_FOLDERS, ManagerConfig
 from downloads_manager.engine import FakeDecisionEngine
@@ -30,6 +33,7 @@ from downloads_manager.tags import (
 from downloads_manager.upload_predictor import UploadContext, predict_upload
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS Finder xattrs")
 def test_finder_tags_xattr_round_trip_merge_and_restore(tmp_path: Path) -> None:
     f = tmp_path / "sample.pdf"
     f.write_bytes(b"%PDF-1.4 sample")
@@ -82,6 +86,7 @@ def test_create_smart_folders_generates_valid_saved_search_plists(tmp_path: Path
     assert resume_plist["SearchCriteria"]["FXScopeArrayOfPaths"] == [str(watch_dir.resolve())]
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS Finder xattrs")
 def test_tag_mode_multi_label_apply_no_retrigger_and_undo(tmp_path: Path) -> None:
     f = tmp_path / "receipt_scan.png"
     f.write_bytes(b"\x89PNG\r\n\x1a\nfake")
@@ -146,6 +151,7 @@ def test_tag_mode_multi_label_apply_no_retrigger_and_undo(tmp_path: Path) -> Non
     assert len(engine.calls) == 1
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS Finder xattrs")
 def test_both_mode_moves_and_tags_and_undo_restores_both(tmp_path: Path) -> None:
     f = tmp_path / "Jordan_Resume.pdf"
     f.write_bytes(b"%PDF-1.4 Jordan Patel Resume")
@@ -179,6 +185,7 @@ def test_both_mode_moves_and_tags_and_undo_restores_both(tmp_path: Path) -> None
     assert read_finder_tags(f) == []
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS Finder xattrs")
 def test_upload_predictor_tier0_and_model_fallback_ranking(tmp_path: Path) -> None:
     resume_old = tmp_path / "old_resume.pdf"
     resume_old.write_bytes(b"%PDF-1.4 old")
@@ -259,6 +266,7 @@ def test_upload_predictor_tier0_and_model_fallback_ranking(tmp_path: Path) -> No
     assert [m.name for m in pred2.matched_files] == ["acme_receipt.pdf"]
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS swiftc and Cocoa/ApplicationServices")
 def test_swift_upload_picker_helper_compiles_and_checks(tmp_path: Path) -> None:
     binary = compile_picker_helper(output_binary=tmp_path / "UploadPickerHelper")
     assert binary.is_file()
@@ -272,6 +280,7 @@ def test_swift_upload_picker_helper_compiles_and_checks(tmp_path: Path) -> None:
     assert res.stdout.strip() == "ok"
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS swiftc and codesign")
 def test_build_picker_app_bundle_signs_and_reports_status(tmp_path: Path) -> None:
     import json
 

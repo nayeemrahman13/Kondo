@@ -81,120 +81,47 @@ public struct CategorySpec: Codable, Hashable, Identifiable, Sendable {
         self.allowRename = allowRename
     }
 
-    public static let defaultCategories: [CategorySpec] = [
-        CategorySpec(
-            id: "resumes",
-            displayName: "Resumes",
-            description: "Resumes, CVs, cover letters, job descriptions, and interview presentations or portfolios",
-            tagColor: .blue,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "books_papers",
-            displayName: "Books & Papers",
-            description: "Ebooks (.epub, .azw3, .mobi), novels, textbooks, and academic research papers",
-            tagColor: .blue,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "photos",
-            displayName: "Photos",
-            description: "Camera photos, JPEG/HEIC pictures, portraits, pets, landscapes, travel, or food (not screenshots or ID/insurance cards)",
-            tagColor: .purple,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "screenshots",
-            displayName: "Screenshots",
-            description: "OS screenshots, screen captures, terminal/IDE/browser/app UI captures",
-            tagColor: .gray,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "design_assets",
-            displayName: "Design & Assets",
-            description: "Vector graphics (.svg), icons, logos, diagrams, UI design assets, and fonts",
-            tagColor: .purple,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "media_recordings",
-            displayName: "Media & Recordings",
-            description: "Video files (.mp4, .mov), audio recordings (.m4a, .mp3, .wav), Zoom/Loom recordings, and subtitle/transcript files (.vtt, .srt)",
-            tagColor: .orange,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "receipts",
-            displayName: "Receipts & Bills",
-            description: "Purchase receipts, invoices, utility bills, order confirmations, and payment summaries",
-            tagColor: .green,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "finance_tax",
-            displayName: "Finance & Legal",
-            description: "Tax forms (W-2, W-9, 1099), bank or wire details, pay stubs, contracts, legal agreements, and health or auto insurance cards/policies",
-            tagColor: .red,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "dev_config",
-            displayName: "Dev & Config",
-            description: "Credentials, OAuth/API client configs (.plist), Apple provisioning profiles (.provisionprofile), recovery keys/codes, certificates, and .env config files",
-            tagColor: .orange,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "dev_docs",
-            displayName: "Dev Docs & Specs",
-            description: "Technical documentation, Markdown docs/specs (.md), AI skill files (SKILL.md), llms.txt/llms-full.md, and saved API docs (.html)",
-            tagColor: .blue,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "data_datasets",
-            displayName: "Data & Datasets",
-            description: "Structured data files: CSV spreadsheets, JSON/JSONL datasets, evaluation logs, fixtures, and tabular exports",
-            tagColor: .green,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "calendar_travel",
-            displayName: "Calendar & Travel",
-            description: "Calendar invites (.ics), appointment files, flight schedules, itineraries, and boarding passes",
-            tagColor: .yellow,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "documents",
-            displayName: "Documents",
-            description: "General business documents, slide decks, strategy presentations, memos, manuals, and administrative forms not matching specific categories above",
-            tagColor: .gray,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "archives",
-            displayName: "Archives",
-            description: "Compressed archives (.zip, .tar, .gz, .7z), source repo zips, and data export bundles",
-            tagColor: .gray,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "installers",
-            displayName: "Installers",
-            description: "Application installers, macOS disk images (.dmg, .pkg), ISO disk images (.iso), and executables (.exe, .msi)",
-            tagColor: .none,
-            allowRename: false
-        ),
-        CategorySpec(
-            id: "other",
-            displayName: "Review",
-            description: "Unclassifiable or miscellaneous files that do not fit any specific category above",
-            tagColor: .yellow,
-            allowRename: false
-        ),
-    ]
+    private struct SharedCategoryRecord: Decodable {
+        let id: String
+        let dirName: String
+        let description: String
+        let tagColor: TagColor
+
+        enum CodingKeys: String, CodingKey {
+            case id
+            case dirName = "dir_name"
+            case description
+            case tagColor = "tag_color"
+        }
+    }
+
+    public static let categoriesResourceURL: URL? = Bundle.module.url(
+        forResource: "categories",
+        withExtension: "json"
+    )
+
+    public static let defaultCategories: [CategorySpec] = loadDefaultCategories()
+
+    private static func loadDefaultCategories() -> [CategorySpec] {
+        guard let url = categoriesResourceURL else {
+            preconditionFailure("Missing bundled categories.json resource in KondoCore")
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            let records = try JSONDecoder().decode([SharedCategoryRecord].self, from: data)
+            return records.map {
+                CategorySpec(
+                    id: $0.id,
+                    displayName: $0.dirName,
+                    description: $0.description,
+                    tagColor: $0.tagColor,
+                    allowRename: false
+                )
+            }
+        } catch {
+            preconditionFailure("Failed to decode bundled categories.json: \(error)")
+        }
+    }
 }
 
 public enum FileExtensionSets {

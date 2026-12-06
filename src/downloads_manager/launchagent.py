@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import plistlib
 import shutil
@@ -13,6 +14,8 @@ from typing import Any
 from downloads_manager.config import load_manager_config
 from downloads_manager.incremental import _list_candidates
 from downloads_manager.ledger import DEFAULT_DB_NAME, Ledger
+
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_AGENT_LABEL = "com.downloads-manager.watch"
@@ -217,8 +220,8 @@ def get_launchagent_status(
             parsed = plistlib.loads(plist_path.read_bytes())
             watch_paths = [str(p) for p in parsed.get("WatchPaths", [])]
             program_args = [str(a) for a in parsed.get("ProgramArguments", [])]
-        except Exception:  # noqa: BLE001
-            pass
+        except (OSError, plistlib.InvalidFileException, ValueError, TypeError) as exc:
+            logger.debug("Failed to parse LaunchAgent plist %s: %s", plist_path, exc)
 
     domain = _gui_domain()
     printed = _run_launchctl(["print", f"{domain}/{label}"])
@@ -241,8 +244,8 @@ def get_launchagent_status(
         try:
             lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
             recent_logs = lines[-tail_lines:]
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("Failed to read LaunchAgent log %s: %s", log_path, exc)
 
     return {
         "label": label,

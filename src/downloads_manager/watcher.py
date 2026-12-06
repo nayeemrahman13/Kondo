@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -16,6 +18,8 @@ from downloads_manager.config import TEMP_EXTENSIONS, ManagerConfig
 from downloads_manager.executor import apply_decision
 from downloads_manager.ledger import DEFAULT_DB_NAME, Ledger
 from downloads_manager.planner import DownloadsPlanner
+
+logger = logging.getLogger(__name__)
 
 
 def is_candidate_file(path: Path, watch_dir: Path, config: ManagerConfig) -> bool:
@@ -52,15 +56,16 @@ class _DownloadEventHandler(FileSystemEventHandler):
 
     def on_created(self, event: FileSystemEvent) -> None:
         if not event.is_directory:
-            self._watcher.enqueue(Path(event.src_path))
+            self._watcher.enqueue(Path(os.fsdecode(event.src_path)))
 
     def on_modified(self, event: FileSystemEvent) -> None:
         if not event.is_directory:
-            self._watcher.enqueue(Path(event.src_path))
+            self._watcher.enqueue(Path(os.fsdecode(event.src_path)))
 
     def on_moved(self, event: FileSystemEvent) -> None:
-        if not event.is_directory and getattr(event, "dest_path", None):
-            self._watcher.enqueue(Path(event.dest_path))
+        dest_path = getattr(event, "dest_path", None)
+        if not event.is_directory and dest_path:
+            self._watcher.enqueue(Path(os.fsdecode(dest_path)))
 
 
 class DownloadsWatcher:
@@ -188,6 +193,6 @@ class DownloadsWatcher:
                 self.poll_ready()
                 self._stop_event.wait(poll_interval)
         except KeyboardInterrupt:
-            pass
+            logger.debug("Downloads watcher stopped by KeyboardInterrupt")
         finally:
             self.stop()

@@ -188,7 +188,10 @@ def test_non_rename_categories_preserve_original_name_and_skip_pass2(tmp_path: P
 
 
 def test_pass2_naming_and_text_span_cleaning(tmp_path: Path) -> None:
-    from downloads_manager.planner import _clean_extracted_text, preserve_original_filename
+    from downloads_manager.planner import (
+        _clean_extracted_text,
+        preserve_original_filename,
+    )
 
     assert preserve_original_filename("Google OAuth client ID.plist") == "Google OAuth client ID.plist"
     assert preserve_original_filename("../../bad/name.txt") == ". . bad name.txt"

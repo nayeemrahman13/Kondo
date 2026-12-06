@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ def apply_decision(
     *,
     dry_run: bool = True,
     move_review: bool = False,
-    tag_colors: dict[str, str | int] | None = None,
+    tag_colors: Mapping[str, str | int] | None = None,
 ) -> dict[str, Any]:
     """Execute or simulate a FileDecision, recording applied/tagged ops in the ledger."""
     if decision.action == "skip":
@@ -109,7 +110,7 @@ def apply_decision(
     decision.target_path = final_target
     decision.proposed_filename = final_target.name
 
-    applied_tags: list[str] = []
+    applied_tags = []
     if decision.tags:
         applied_tags = write_finder_tags(
             final_target, decision.tags, colors=tag_colors, merge=True

@@ -7,6 +7,7 @@ import errno
 import os
 import plistlib
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -190,7 +191,7 @@ def write_finder_tags(
     path: Path,
     tags: list[str],
     *,
-    colors: dict[str, str | int] | None = None,
+    colors: Mapping[str, str | int] | None = None,
     merge: bool = True,
 ) -> list[str]:
     """Write macOS Finder tags to path and return the resulting display tag list."""

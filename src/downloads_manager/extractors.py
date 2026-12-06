@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import mimetypes
-import os
 import plistlib
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -34,7 +34,7 @@ from downloads_manager.config import (
 )
 from downloads_manager.tags import get_xattr
 
-
+logger = logging.getLogger(__name__)
 _EXIF_TAG_MAP = {tag_id: name for tag_id, name in ExifTags.TAGS.items()}
 
 
@@ -202,7 +202,7 @@ def _extract_pdf(
             non_ws_len = len("".join(combined.split()))
             if non_ws_len < 60 and page_count > 0:
                 pix = doc[0].get_pixmap(dpi=150, alpha=False)
-                pil_img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+                pil_img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
                 images.append(_downscale_image(pil_img, max_image_edge))
                 notes.append("Scanned or image-only PDF: rendered page 1 for vision analysis")
             return combined[:max_text_chars], images, notes
@@ -249,14 +249,14 @@ def _extract_image(
                         )
                         if norm_sub:
                             exif_info["date_taken"] = norm_sub
-                except Exception:  # noqa: BLE001
-                    pass
+                except (KeyError, ValueError, TypeError, OSError) as exc:
+                    logger.debug("Failed reading Exif sub-IFD for %s: %s", path.name, exc)
                 try:
                     gps_ifd = raw_exif.get_ifd(ExifTags.IFD.GPSInfo)
                     if gps_ifd:
                         exif_info["has_gps"] = True
-                except Exception:  # noqa: BLE001
-                    pass
+                except (KeyError, ValueError, TypeError, OSError) as exc:
+                    logger.debug("Failed reading GPS sub-IFD for %s: %s", path.name, exc)
 
             images.append(_downscale_image(img, max_image_edge))
     except Exception as exc:  # noqa: BLE001
@@ -409,11 +409,7 @@ def extract_signals(path: Path, config: ManagerConfig | None = None) -> FileSign
     name_lower = path.name.lower()
     is_screen_capture = is_sc_attr or (
         ext in IMAGE_EXTENSIONS
-        and (
-            name_lower.startswith("screen shot")
-            or name_lower.startswith("screenshot")
-            or name_lower.startswith("cleanshot")
-        )
+        and name_lower.startswith(("screen shot", "screenshot", "cleanshot"))
     )
 
     text_preview = ""

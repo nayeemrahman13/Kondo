@@ -11,6 +11,9 @@ let package = Package(
     targets: [
         .target(
             name: "KondoCore",
+            resources: [
+                .process("Resources/categories.json"),
+            ],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
             ]

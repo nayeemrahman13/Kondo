@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import plistlib
 import re
@@ -13,6 +14,8 @@ from typing import Any
 
 from downloads_manager.launchagent import resolve_dm_executable
 from downloads_manager.tags import DEFAULT_SAVED_SEARCHES_DIR
+
+logger = logging.getLogger(__name__)
 
 
 PICKER_AGENT_LABEL = "com.downloads-manager.picker"
@@ -187,8 +190,8 @@ def _query_helper_json(exec_path: Path, flag: str) -> dict[str, Any]:
             data = json.loads(raw)
             if isinstance(data, dict):
                 return data
-        except ValueError:
-            pass
+        except json.JSONDecodeError as exc:
+            logger.debug("Non-JSON output from %s: %s", exec_path, exc)
     return {
         "accessibility_trusted": False,
         "bundle_id": "",
@@ -387,8 +390,8 @@ def get_picker_status(
     if log_path.exists():
         try:
             recent_logs = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-tail_lines:]
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("Failed to read picker log %s: %s", log_path, exc)
 
     return {
         "label": label,
