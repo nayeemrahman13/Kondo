@@ -5,16 +5,16 @@ from __future__ import annotations
 import fcntl
 import subprocess
 import time
-from contextlib import contextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from downloads_manager.config import TEMP_EXTENSIONS, ManagerConfig
 from downloads_manager.executor import apply_decision
 from downloads_manager.ledger import Ledger
 from downloads_manager.planner import DownloadsPlanner, FileDecision
 from downloads_manager.watcher import is_candidate_file
-
 
 LOCK_FILE_NAME = ".downloads-manager.lock"
 
@@ -33,10 +33,8 @@ def _nonblocking_dir_lock(lock_path: Path) -> Iterator[bool]:
         try:
             yield True
         finally:
-            try:
+            with suppress(OSError):
                 fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
-            except OSError:
-                pass
     finally:
         fd.close()
 
@@ -91,15 +89,13 @@ def send_macos_notification(title: str, message: str) -> None:
     safe_title = title.replace("\\", "\\\\").replace('"', '\\"')
     safe_msg = message.replace("\\", "\\\\").replace('"', '\\"')
     script = f'display notification "{safe_msg}" with title "{safe_title}"'
-    try:
+    with suppress(OSError, subprocess.SubprocessError):
         subprocess.run(
             ["osascript", "-e", script],
             check=False,
             capture_output=True,
             timeout=3.0,
         )
-    except (OSError, subprocess.SubprocessError):
-        pass
 
 
 def _wait_until_ready(

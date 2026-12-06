@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
 from PIL import Image
+
+logger = logging.getLogger(__name__)
 
 
 class DecisionEngine(Protocol):
@@ -42,8 +45,8 @@ class D1MlxEngine:
                 from huggingface_hub.utils import disable_progress_bars
 
                 disable_progress_bars()
-            except Exception:  # noqa: BLE001
-                pass
+            except (ImportError, AttributeError) as exc:
+                logger.debug("Could not disable huggingface_hub progress bars: %s", exc)
         from mlx_vlm import load
 
         t0 = time.perf_counter()

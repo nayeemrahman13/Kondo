@@ -17,6 +17,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "ruff>=0.9",
+    "mypy>=1.14",
 ]
 
 [project.scripts]
@@ -29,6 +31,39 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/downloads_manager"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"macos-app/Sources/KondoCore/Resources/categories.json" = "downloads_manager/categories.json"
+
+[tool.ruff]
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM", "PIE", "S110", "S112", "BLE001"]
+ignore = [
+    "B008",  # Typer uses typer.Option()/typer.Argument() calls in function defaults
+]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+packages = ["downloads_manager"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = [
+    "mlx_vlm",
+    "mlx_vlm.*",
+    "huggingface_hub",
+    "huggingface_hub.*",
+    "pymupdf",
+    "pillow_heif",
+]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -57,7 +57,6 @@ from downloads_manager.upload_predictor import (
 )
 from downloads_manager.watcher import DownloadsWatcher, is_candidate_file
 
-
 app = typer.Typer(
     name="dm",
     help="Local Downloads Manager powered by Liquid AI's d1-2B decision model.",
@@ -112,7 +111,7 @@ def _render_decisions_table(
     table.add_column("Latency", justify="right")
     table.add_column("Reason", style="dim")
 
-    for dec, out in zip(decisions, outcomes):
+    for dec, out in zip(decisions, outcomes, strict=True):
         try:
             rel_target = str(dec.target_path.relative_to(base_dir))
         except ValueError:
@@ -201,7 +200,7 @@ def _scan_directory(
                 "op_id": out.get("op_id"),
                 **dec.to_dict(),
             }
-            for dec, out in zip(decisions, outcomes)
+            for dec, out in zip(decisions, outcomes, strict=True)
         ]
         typer.echo(json.dumps(payload, indent=2))
     else:
@@ -460,7 +459,7 @@ def process_new(
                     "op_id": out.get("op_id"),
                     **dec.to_dict(),
                 }
-                for dec, out in zip(result["decisions"], result["outcomes"])
+                for dec, out in zip(result["decisions"], result["outcomes"], strict=True)
             ],
         }
         typer.echo(json.dumps(payload, indent=2))

@@ -29,7 +29,6 @@ from downloads_manager.picker import (
 from downloads_manager.planner import DownloadsPlanner
 from downloads_manager.tags import create_smart_folders
 
-
 DOCS_AND_IMAGES_RENAME_IDS: frozenset[str] = frozenset(
     {
         "resumes",
@@ -190,10 +189,7 @@ def _preview_recent_files(
             rel = str(dec.target_path.relative_to(target_dir))
         except ValueError:
             rel = str(dec.target_path)
-        if dec.tags:
-            target_display = f"{rel}  [{', '.join(dec.tags)}]"
-        else:
-            target_display = rel
+        target_display = f"{rel}  [{', '.join(dec.tags)}]" if dec.tags else rel
         table.add_row(path.name, dec.action, target_display, f"{dec.confidence:.2f}")
 
     console.print(table)
@@ -287,20 +283,23 @@ def run_interactive_onboarding(
     }
 
     # Step 5: Optional Smart Folders, background agent, and Accessibility picker setup
-    if cfg.mode in {"tags", "both"} and resolved_dir.is_dir():
-        if typer.confirm(
+    if (
+        cfg.mode in {"tags", "both"}
+        and resolved_dir.is_dir()
+        and typer.confirm(
             "Create Finder Smart Folders (.savedSearch) for each label (e.g. 'Downloads - Resumes')?",
             default=True,
-        ):
-            written = create_smart_folders(
-                resolved_dir,
-                cfg.folders,
-                include_sensitive=cfg.tag_sensitive,
-            )
-            result["smart_folders_created"] = len(written)
-            console.print(
-                f"Created [bold]{len(written)}[/bold] Smart Folder(s) in ~/Library/Saved Searches."
-            )
+        )
+    ):
+        written = create_smart_folders(
+            resolved_dir,
+            cfg.folders,
+            include_sensitive=cfg.tag_sensitive,
+        )
+        result["smart_folders_created"] = len(written)
+        console.print(
+            f"Created [bold]{len(written)}[/bold] Smart Folder(s) in ~/Library/Saved Searches."
+        )
 
     if resolved_dir.is_dir() and typer.confirm(
         f"Baseline existing files in {resolved_dir} and install the on-demand background agent?",

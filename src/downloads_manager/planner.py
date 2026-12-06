@@ -12,7 +12,6 @@ from downloads_manager.config import INSTALLER_EXTENSIONS, ManagerConfig
 from downloads_manager.engine import DecisionEngine
 from downloads_manager.extractors import FileSignals, extract_signals
 
-
 _GENERIC_STEM_RE = re.compile(
     r"^(img|dsc|pxl|photo|image|screenshot|screen_shot|download|document|doc|file|scan|untitled|final|copy)[_-]?\d*",
     re.IGNORECASE,

@@ -6,10 +6,9 @@ import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
 
 DEFAULT_DB_NAME = ".downloads-manager.db"
 
@@ -110,7 +109,7 @@ class Ledger:
         status: str = "applied",
     ) -> int:
         """Persist a file move operation and return its row id."""
-        ts = datetime.now(timezone.utc).isoformat()
+        ts = datetime.now(UTC).isoformat()
         with self._connect() as conn:
             cur = conn.execute(
                 """
@@ -131,6 +130,8 @@ class Ledger:
                     status,
                 ),
             )
+            if cur.lastrowid is None:
+                raise RuntimeError("SQLite INSERT did not return a lastrowid")
             return int(cur.lastrowid)
 
     @staticmethod
@@ -224,7 +225,7 @@ class Ledger:
         status: str,
     ) -> None:
         """Record or update a file fingerprint in seen_files."""
-        ts = datetime.now(timezone.utc).isoformat()
+        ts = datetime.now(UTC).isoformat()
         with self._connect() as conn:
             conn.execute(
                 """
@@ -267,7 +268,7 @@ class Ledger:
 
     def baseline_files(self, paths: list[Path]) -> int:
         """Snapshot existing files as 'baseline' and mark baseline initialized."""
-        ts = datetime.now(timezone.utc).isoformat()
+        ts = datetime.now(UTC).isoformat()
         rows: list[tuple[str, int, int, int, str, str]] = []
         for path in paths:
             try:

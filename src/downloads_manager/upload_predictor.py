@@ -162,9 +162,8 @@ def _match_patterns(text: str, valid_ids: set[str]) -> list[str]:
         return []
     matched: list[str] = []
     for folder_id, pattern in _TIER0_PATTERNS:
-        if folder_id in valid_ids and pattern.search(text):
-            if folder_id not in matched:
-                matched.append(folder_id)
+        if folder_id in valid_ids and pattern.search(text) and folder_id not in matched:
+            matched.append(folder_id)
     return matched
 
 
@@ -266,11 +265,14 @@ def find_matching_files(
     # 2. Matching managed subfolders (folder-mode / both-mode files)
     try:
         for entry in resolved_dir.iterdir():
-            if entry.is_dir() and not entry.name.startswith("."):
-                if not wanted_lower or entry.name.lower() in wanted_lower:
-                    for sub in entry.iterdir():
-                        if sub.is_file():
-                            _add_candidate(sub, extra_tags=[entry.name])
+            if (
+                entry.is_dir()
+                and not entry.name.startswith(".")
+                and (not wanted_lower or entry.name.lower() in wanted_lower)
+            ):
+                for sub in entry.iterdir():
+                    if sub.is_file():
+                        _add_candidate(sub, extra_tags=[entry.name])
     except OSError:
         pass
 
