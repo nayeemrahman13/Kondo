@@ -3,6 +3,7 @@ import Cocoa
 import Foundation
 import KondoCore
 import OSLog
+import SwiftUI
 
 private struct ClickSnapshot: Sendable {
     let timestamp: Date
@@ -57,6 +58,15 @@ private func axAttributeString(_ element: AXUIElement, _ attribute: String) -> S
         return s.isEmpty ? nil : s
     }
     return nil
+}
+
+private func axAttributeBool(_ element: AXUIElement, _ attribute: String) -> Bool {
+    var value: CFTypeRef?
+    let err = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+    guard err == .success, let value else { return false }
+    if let b = value as? Bool { return b }
+    if let n = value as? NSNumber { return n.boolValue }
+    return false
 }
 
 private func axAttributeElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
@@ -123,10 +133,14 @@ private func collectTree(_ root: AXUIElement, maxDepth: Int = 8, maxNodes: Int =
     return result
 }
 
-private func enableBrowserAccessibilityIfNeeded(_ app: NSRunningApplication, appElement: AXUIElement) {
+private func isBrowserApp(_ app: NSRunningApplication) -> Bool {
     let lowerName = (app.localizedName ?? "").lowercased()
     let lowerBundle = (app.bundleIdentifier ?? "").lowercased()
-    if browserHints.contains(where: { lowerName.contains($0) || lowerBundle.contains($0) }) {
+    return browserHints.contains(where: { lowerName.contains($0) || lowerBundle.contains($0) })
+}
+
+private func enableBrowserAccessibilityIfNeeded(_ app: NSRunningApplication, appElement: AXUIElement) {
+    if isBrowserApp(app) {
         _ = AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
     }
 }
@@ -163,41 +177,82 @@ private func extractBrowserURL(from appElement: AXUIElement, hitElement: AXUIEle
     return ""
 }
 
-private func findOpenPanelInApp(_ app: NSRunningApplication) -> (panel: AXUIElement, appElement: AXUIElement)? {
+/// Strictly distinguishes genuine macOS NSOpenPanel dialogs from ordinary app windows (IDEs, Finder, browsers).
+private func isLikelyOpenPanel(_ cand: AXUIElement, isXPCService: Bool) -> Bool {
+    let role = axAttributeString(cand, kAXRoleAttribute) ?? ""
+    let subrole = axAttributeString(cand, kAXSubroleAttribute) ?? ""
+    let isSheetOrDialog = role == kAXSheetRole
+        || role == "AXDialog"
+        || subrole == kAXDialogSubrole
+        || subrole == "AXSystemDialog"
+    guard isSheetOrDialog || isXPCService else {
+        return false
+    }
+
+    if axAttributeBool(cand, kAXMinimizedAttribute) {
+        return false
+    }
+    guard let frame = axFrame(cand), frame.width >= 240, frame.height >= 180 else {
+        return false
+    }
+
+    let nodes = collectTree(cand, maxDepth: 7, maxNodes: 220)
+    var hasFileList = false
+    var hasCancelButton = false
+    var hasConfirmButton = false
+    var hasPanelMarker = isXPCService
+
+    for node in nodes {
+        let nRole = axAttributeString(node, kAXRoleAttribute) ?? ""
+        let nSubrole = axAttributeString(node, kAXSubroleAttribute) ?? ""
+        let nIdent = (axAttributeString(node, "AXIdentifier") ?? "").lowercased()
+
+        if nRole == kAXOutlineRole || nRole == kAXBrowserRole {
+            hasFileList = true
+        } else if nRole == kAXButtonRole {
+            let btnTitle = (axAttributeString(node, kAXTitleAttribute) ?? "").lowercased()
+            if btnTitle == "cancel" {
+                hasCancelButton = true
+            } else if ["open", "upload", "choose", "select", "attach"].contains(btnTitle) {
+                hasConfirmButton = true
+            }
+        }
+
+        if nSubrole == kAXSearchFieldSubrole
+            || nRole == kAXPopUpButtonRole
+            || nIdent.contains("nsnav")
+            || nIdent.contains("open-panel")
+            || nIdent.contains("sidebar") {
+            hasPanelMarker = true
+        }
+
+        if hasFileList && hasCancelButton && hasConfirmButton && hasPanelMarker {
+            return true
+        }
+    }
+
+    return false
+}
+
+private func findOpenPanelInApp(
+    _ app: NSRunningApplication,
+    isXPCService: Bool
+) -> (panel: AXUIElement, appElement: AXUIElement)? {
     let appEl = AXUIElementCreateApplication(app.processIdentifier)
     var roots: [AXUIElement] = []
     if let focused = axAttributeElement(appEl, kAXFocusedWindowAttribute) {
         roots.append(focused)
     }
-    roots.append(contentsOf: axAttributeChildren(appEl, kAXWindowsAttribute))
+    for win in axAttributeChildren(appEl, kAXWindowsAttribute) {
+        if !roots.contains(where: { CFEqual($0, win) }) {
+            roots.append(win)
+        }
+    }
 
     for root in roots {
         let candidates = [root] + axAttributeChildren(root)
         for cand in candidates {
-            let role = axAttributeString(cand, kAXRoleAttribute) ?? ""
-            guard role == kAXSheetRole || role == "AXDialog" || role == kAXWindowRole else {
-                continue
-            }
-            let subrole = axAttributeString(cand, kAXSubroleAttribute) ?? ""
-            let title = (axAttributeString(cand, kAXTitleAttribute) ?? "").lowercased()
-            let nodes = collectTree(cand, maxDepth: 6, maxNodes: 180)
-            var hasOutline = false
-            var hasOpenOrUploadButton = false
-            for node in nodes {
-                let nRole = axAttributeString(node, kAXRoleAttribute) ?? ""
-                if nRole == kAXOutlineRole {
-                    hasOutline = true
-                } else if nRole == kAXButtonRole {
-                    let btnTitle = (axAttributeString(node, kAXTitleAttribute) ?? "").lowercased()
-                    if ["open", "upload", "choose", "select", "attach"].contains(btnTitle) {
-                        hasOpenOrUploadButton = true
-                    }
-                }
-                if hasOutline && hasOpenOrUploadButton {
-                    return (cand, appEl)
-                }
-            }
-            if (subrole == kAXDialogSubrole || title == "open") && hasOutline {
+            if isLikelyOpenPanel(cand, isXPCService: isXPCService) {
                 return (cand, appEl)
             }
         }
@@ -205,14 +260,18 @@ private func findOpenPanelInApp(_ app: NSRunningApplication) -> (panel: AXUIElem
     return nil
 }
 
-private func findOpenPanel(frontmost app: NSRunningApplication) -> (panel: AXUIElement, appElement: AXUIElement)? {
-    if let direct = findOpenPanelInApp(app) {
+private func findOpenPanel(
+    frontmost app: NSRunningApplication,
+    allowXPCFallback: Bool
+) -> (panel: AXUIElement, appElement: AXUIElement)? {
+    if let direct = findOpenPanelInApp(app, isXPCService: false) {
         return direct
     }
+    guard allowXPCFallback else { return nil }
     for running in NSWorkspace.shared.runningApplications {
         let bid = (running.bundleIdentifier ?? "").lowercased()
         if bid.contains("openandsavepanelservice") {
-            if let xpcPanel = findOpenPanelInApp(running) {
+            if let xpcPanel = findOpenPanelInApp(running, isXPCService: true) {
                 return xpcPanel
             }
         }
@@ -383,16 +442,12 @@ private func navigatePanelToFile(_ path: String) {
 
 final class FloatingShelfController {
     private let panel: NSPanel
-    private let headerLabel = NSTextField(labelWithString: "")
-    private let filterButton = NSButton(title: "", target: nil, action: nil)
-    private let filesStack = NSStackView()
-    private var currentFiles: [MatchedFile] = []
-    private var primaryTag: String?
     var onFilterRequested: ((String) -> Void)?
+    var onDismissed: (() -> Void)?
 
     init() {
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 156),
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 120),
             styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered,
             defer: false
@@ -403,112 +458,57 @@ final class FloatingShelfController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.collectionBehavior = [.canJoinAllSpaces, .transient]
-
-        let visual = NSVisualEffectView(frame: panel.contentRect(forFrameRect: panel.frame))
-        visual.material = .popover
-        visual.state = .active
-        visual.wantsLayer = true
-        visual.layer?.cornerRadius = 12
-        visual.layer?.borderWidth = 1
-        visual.layer?.borderColor = NSColor.separatorColor.cgColor
-
-        headerLabel.font = .systemFont(ofSize: 12, weight: .semibold)
-        headerLabel.textColor = .labelColor
-
-        filterButton.bezelStyle = .rounded
-        filterButton.controlSize = .small
-        filterButton.font = .systemFont(ofSize: 11)
-        filterButton.target = self
-        filterButton.action = #selector(didClickFilterTag(_:))
-        filterButton.isHidden = true
-
-        let headerRow = NSStackView(views: [headerLabel, filterButton])
-        headerRow.orientation = .horizontal
-        headerRow.alignment = .centerY
-        headerRow.spacing = 8
-
-        filesStack.orientation = .vertical
-        filesStack.alignment = .leading
-        filesStack.spacing = 4
-
-        let container = NSStackView(views: [headerRow, filesStack])
-        container.orientation = .vertical
-        container.alignment = .leading
-        container.spacing = 8
-        container.translatesAutoresizingMaskIntoConstraints = false
-
-        visual.addSubview(container)
-        NSLayoutConstraint.activate([
-            container.topAnchor.constraint(equalTo: visual.topAnchor, constant: 10),
-            container.leadingAnchor.constraint(equalTo: visual.leadingAnchor, constant: 12),
-            container.trailingAnchor.constraint(equalTo: visual.trailingAnchor, constant: -12),
-            container.bottomAnchor.constraint(equalTo: visual.bottomAnchor, constant: -10),
-        ])
-        panel.contentView = visual
     }
 
     func show(prediction: UploadPrediction, anchorFrame: CGRect?) {
-        let tagText = prediction.tags.isEmpty ? "No exact label match" : prediction.tags.joined(separator: " • ")
-        headerLabel.stringValue = "Kondo Suggested: \(tagText)"
-        primaryTag = prediction.tags.first
-        if let first = primaryTag {
-            filterButton.title = "Filter: tag:\(first)"
-            filterButton.isHidden = false
-        } else {
-            filterButton.isHidden = true
-        }
-
-        for view in filesStack.arrangedSubviews {
-            filesStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        currentFiles = Array(prediction.matchedFiles.prefix(5))
-
-        if currentFiles.isEmpty {
-            let emptyLbl = NSTextField(labelWithString: "No matching files found in Downloads.")
-            emptyLbl.font = .systemFont(ofSize: 11)
-            emptyLbl.textColor = .secondaryLabelColor
-            filesStack.addArrangedSubview(emptyLbl)
-        } else {
-            for (idx, file) in currentFiles.enumerated() {
-                let btn = NSButton(
-                    title: "\(file.name)  [\(file.tags.joined(separator: ", "))]",
-                    target: self,
-                    action: #selector(didClickFile(_:))
-                )
-                btn.tag = idx
-                btn.bezelStyle = .recessed
-                btn.isBordered = true
-                btn.font = .systemFont(ofSize: 11.5)
-                filesStack.addArrangedSubview(btn)
+        let shelfView = FloatingShelfView(
+            prediction: prediction,
+            onSelectFile: { [weak self] file in
+                self?.hide()
+                navigatePanelToFile(file.path)
+            },
+            onFilterTag: { [weak self] tag in
+                self?.onFilterRequested?(tag)
+            },
+            onDismiss: { [weak self] in
+                self?.hide()
+                self?.onDismissed?()
             }
-        }
+        )
 
-        let targetHeight = CGFloat(50 + max(1, currentFiles.count) * 26)
-        var origin = CGPoint(x: 200, y: 500)
-        if let anchorFrame, let primaryHeight = NSScreen.screens.first?.frame.height {
-            let cocoaTop = primaryHeight - anchorFrame.minY
-            origin = CGPoint(x: anchorFrame.minX, y: cocoaTop + 8)
-        }
-        panel.setFrame(NSRect(x: origin.x, y: origin.y, width: 480, height: targetHeight), display: true)
+        let hosting = NSHostingView(rootView: shelfView)
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        let fitted = hosting.fittingSize
+        let size = NSSize(width: max(380, fitted.width), height: max(48, fitted.height))
+
+        let origin = clampedOrigin(for: size, anchorFrame: anchorFrame)
+        panel.contentView = hosting
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
         panel.orderFrontRegardless()
     }
 
     func hide() {
         panel.orderOut(nil)
+        panel.contentView = nil
     }
 
-    @objc private func didClickFile(_ sender: NSButton) {
-        let idx = sender.tag
-        guard idx >= 0, idx < currentFiles.count else { return }
-        let filePath = currentFiles[idx].path
-        hide()
-        navigatePanelToFile(filePath)
-    }
+    private func clampedOrigin(for size: NSSize, anchorFrame: CGRect?) -> CGPoint {
+        let primaryScreen = NSScreen.screens.first
+        let primaryHeight = primaryScreen?.frame.height ?? 900
+        let visible = (primaryScreen?.visibleFrame) ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
-    @objc private func didClickFilterTag(_ sender: NSButton) {
-        guard let tag = primaryTag else { return }
-        onFilterRequested?(tag)
+        var x = visible.midX - size.width / 2
+        var y = visible.maxY - size.height - 24
+
+        if let anchorFrame {
+            let cocoaTop = primaryHeight - anchorFrame.minY
+            x = anchorFrame.minX
+            y = cocoaTop + 10
+        }
+
+        let clampedX = min(max(x, visible.minX + 12), visible.maxX - size.width - 12)
+        let clampedY = min(max(y, visible.minY + 12), visible.maxY - size.height - 12)
+        return CGPoint(x: clampedX, y: clampedY)
     }
 }
 
@@ -519,10 +519,12 @@ final class UploadPickerMonitor {
 
     private let shelf = FloatingShelfController()
     private var globalClickMonitor: Any?
+    private var workspaceObserver: NSObjectProtocol?
     private var pollTimer: Timer?
     private var lastClick: ClickSnapshot?
     private var handledPanelHash: Int?
     private var activePanel: AXUIElement?
+    private var ownerPID: pid_t?
     private var isRunning = false
 
     private var configProvider: () -> KondoConfig
@@ -542,12 +544,33 @@ final class UploadPickerMonitor {
                 _ = populateSearchField(in: panel, tag: tag)
             }
         }
+        shelf.onDismissed = { [weak self] in
+            self?.activePanel = nil
+        }
     }
 
     /// Starts passive monitoring. Never prompts for Accessibility permission on launch.
     func start() {
         guard !isRunning else { return }
         isRunning = true
+
+        // Proactively enable browser AX on activation and immediately dismiss shelf on app switches.
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            Task { @MainActor [weak self] in
+                guard let self, let app else { return }
+                self.handleAppActivated(app)
+            }
+        }
+
+        if let currentFront = NSWorkspace.shared.frontmostApplication, AccessibilityTools.isTrusted() {
+            let appEl = AXUIElementCreateApplication(currentFront.processIdentifier)
+            enableBrowserAccessibilityIfNeeded(currentFront, appElement: appEl)
+        }
 
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
             let loc = NSEvent.mouseLocation
@@ -574,12 +597,35 @@ final class UploadPickerMonitor {
             NSEvent.removeMonitor(monitor)
             globalClickMonitor = nil
         }
+        if let observer = workspaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            workspaceObserver = nil
+        }
         pollTimer?.invalidate()
         pollTimer = nil
+        dismissActivePanel()
+        Self.logger.info("UploadPickerMonitor stopped")
+    }
+
+    private func handleAppActivated(_ app: NSRunningApplication) {
+        if AccessibilityTools.isTrusted() {
+            let appEl = AXUIElementCreateApplication(app.processIdentifier)
+            enableBrowserAccessibilityIfNeeded(app, appElement: appEl)
+        }
+        let pid = app.processIdentifier
+        let bid = (app.bundleIdentifier ?? "").lowercased()
+        let isKondo = pid == ProcessInfo.processInfo.processIdentifier
+        let isOpenPanelXPC = bid.contains("openandsavepanelservice")
+        if let ownerPID, pid != ownerPID, !isKondo, !isOpenPanelXPC {
+            dismissActivePanel()
+        }
+    }
+
+    private func dismissActivePanel() {
         handledPanelHash = nil
         activePanel = nil
+        ownerPID = nil
         shelf.hide()
-        Self.logger.info("UploadPickerMonitor stopped")
     }
 
     private func tick() {
@@ -587,9 +633,7 @@ final class UploadPickerMonitor {
         let config = configProvider()
         guard config.uploadHelperEnabled else {
             if handledPanelHash != nil {
-                handledPanelHash = nil
-                activePanel = nil
-                shelf.hide()
+                dismissActivePanel()
             }
             return
         }
@@ -599,11 +643,13 @@ final class UploadPickerMonitor {
             return
         }
 
-        guard let found = findOpenPanel(frontmost: front) else {
+        // Only allow XPC openAndSavePanelService lookup when a browser or recent click is active
+        let recentClickActive = lastClick.map { Date().timeIntervalSince($0.timestamp) <= 5.0 } ?? false
+        let allowXPC = isBrowserApp(front) || recentClickActive
+
+        guard let found = findOpenPanel(frontmost: front, allowXPCFallback: allowXPC) else {
             if handledPanelHash != nil {
-                handledPanelHash = nil
-                activePanel = nil
-                shelf.hide()
+                dismissActivePanel()
             }
             return
         }
@@ -612,6 +658,7 @@ final class UploadPickerMonitor {
         guard handledPanelHash != panelHash else { return }
         handledPanelHash = panelHash
         activePanel = found.panel
+        ownerPID = front.processIdentifier
 
         let frame = axFrame(found.panel)
         let snapshot: ClickSnapshot
@@ -658,7 +705,13 @@ final class UploadPickerMonitor {
 
             self.onPrediction?(prediction)
 
-            if autoFilter, !prediction.tags.isEmpty {
+            // Stay completely silent if there is no confident category match.
+            guard !prediction.tags.isEmpty else {
+                self.shelf.hide()
+                return
+            }
+
+            if autoFilter {
                 let selected = selectSidebarLabel(in: panel, candidateLabels: prediction.tags)
                 if !selected, autoSearch, let firstTag = prediction.tags.first {
                     _ = populateSearchField(in: panel, tag: firstTag)
