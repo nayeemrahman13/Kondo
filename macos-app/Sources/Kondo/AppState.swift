@@ -53,8 +53,8 @@ final class AppState {
                 engineProvider: { [weak self] in self?.engine }
             )
             monitor.onPrediction = { [weak self] pred in
-                if let first = pred.tags.first {
-                    self?.lastPredictionSummary = "Showed \(first)"
+                if !pred.displayLabel.isEmpty {
+                    self?.lastPredictionSummary = "Showed \(pred.displayLabel)"
                 } else {
                     self?.lastPredictionSummary = "Ready for your next upload"
                 }

@@ -303,25 +303,29 @@ private func captureClickSnapshot(at screenPoint: CGPoint) -> ClickSnapshot? {
     if AXUIElementCopyElementAtPosition(appEl, Float(axPoint.x), Float(axPoint.y), &hit) == .success,
        let hit {
         buttonLabel = axLabel(for: hit) ?? ""
+        var sectionContainer: AXUIElement? = hit
         var current: AXUIElement? = hit
-        for _ in 0..<4 {
+        for depth in 0..<4 {
             guard let el = current else { break }
             if buttonLabel.isEmpty, let lbl = axLabel(for: el) {
                 buttonLabel = lbl
             }
             if let parent = axAttributeElement(el, kAXParentAttribute) {
-                if nearbyText.isEmpty {
-                    let siblingTexts = axAttributeChildren(parent)
-                        .prefix(6)
-                        .compactMap { axLabel(for: $0) }
-                    if !siblingTexts.isEmpty {
-                        nearbyText = siblingTexts.joined(separator: " ")
-                    }
+                let pRole = axAttributeString(parent, kAXRoleAttribute) ?? ""
+                if pRole == "AXWebArea" || pRole == kAXWindowRole || pRole == kAXApplicationRole {
+                    break
+                }
+                if depth >= 1 {
+                    sectionContainer = parent
                 }
                 current = parent
             } else {
                 break
             }
+        }
+
+        if let container = sectionContainer {
+            nearbyText = collectSectionText(from: container, maxChars: 1200)
         }
     }
 
@@ -334,6 +338,37 @@ private func captureClickSnapshot(at screenPoint: CGPoint) -> ClickSnapshot? {
         buttonLabel: buttonLabel,
         nearbyText: nearbyText
     )
+}
+
+private func collectSectionText(from container: AXUIElement, maxChars: Int) -> String {
+    let nodes = collectTree(container, maxDepth: 5, maxNodes: 140)
+    var seen = Set<String>()
+    var parts: [String] = []
+    var totalChars = 0
+
+    for node in nodes {
+        let role = axAttributeString(node, kAXRoleAttribute) ?? ""
+        guard role == kAXStaticTextRole
+            || role == "AXHeading"
+            || role == kAXButtonRole
+            || role == "AXLink"
+            || role == kAXGroupRole else {
+            continue
+        }
+        guard let text = axLabel(for: node) else { continue }
+        let normalized = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty, normalized.count <= 240 else { continue }
+        let lower = normalized.lowercased()
+        guard !seen.contains(lower) else { continue }
+        seen.insert(lower)
+        parts.append(normalized)
+        totalChars += normalized.count + 1
+        if totalChars >= maxChars {
+            break
+        }
+    }
+    return parts.joined(separator: " ")
 }
 
 @discardableResult
@@ -386,14 +421,18 @@ private func postReturnKey() {
 
 @discardableResult
 private func populateSearchField(in panel: AXUIElement, tag: String) -> Bool {
+    populateSearchQuery(in: panel, query: "tag:\(tag)")
+}
+
+@discardableResult
+private func populateSearchQuery(in panel: AXUIElement, query: String) -> Bool {
     let nodes = collectTree(panel, maxDepth: 7, maxNodes: 260)
     for node in nodes {
         let role = axAttributeString(node, kAXRoleAttribute) ?? ""
         let subrole = axAttributeString(node, kAXSubroleAttribute) ?? ""
         if subrole == kAXSearchFieldSubrole || (role == kAXTextFieldRole && subrole.lowercased().contains("search")) {
             _ = AXUIElementSetAttributeValue(node, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-            let query = "tag:\(tag)" as CFTypeRef
-            if AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, query) == .success {
+            if AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, query as CFTypeRef) == .success {
                 _ = AXUIElementPerformAction(node, kAXConfirmAction as CFString)
                 Task {
                     try? await Task.sleep(for: .milliseconds(60))
@@ -741,22 +780,53 @@ final class UploadPickerMonitor {
                   self.handledPanelHash == panelHash,
                   let panel = self.activePanel else { return }
 
-            guard autoFilter, let firstTag = prediction.tags.first else {
+            guard autoFilter,
+                  !prediction.displayLabel.isEmpty,
+                  !prediction.matchedFiles.isEmpty else {
+                // Never filter a file dialog to an empty state; stay silent if nothing matches locally.
                 return
             }
 
             var appliedMode: AppliedFilterMode?
-            if selectSidebarLabel(in: panel, candidateLabels: prediction.tags) {
-                appliedMode = .sidebar
-            } else if autoSearch, populateSearchField(in: panel, tag: firstTag) {
-                appliedMode = .searchField
+            if !prediction.documentTypes.isEmpty {
+                // Fine-grained acceptable document list (e.g. Proof of Identity: Passport, Driver's License, State ID)
+                let savedSearchURL = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Saved Searches/Kondo Matches.savedSearch")
+                try? FinderTags.writeDynamicSavedSearch(
+                    to: savedSearchURL,
+                    keywords: prediction.spotlightKeywords,
+                    fileNames: prediction.matchedFiles.map(\.name),
+                    scopeURLs: [watchURL]
+                )
+                if selectSidebarLabel(in: panel, candidateLabels: ["Kondo Matches"]) {
+                    appliedMode = .sidebar
+                } else if autoSearch {
+                    let query = Self.buildSearchQuery(for: prediction)
+                    if !query.isEmpty, populateSearchQuery(in: panel, query: query) {
+                        appliedMode = .searchField
+                    }
+                }
+            } else if let firstTag = prediction.tags.first {
+                if selectSidebarLabel(in: panel, candidateLabels: prediction.tags) {
+                    appliedMode = .sidebar
+                } else if autoSearch, populateSearchField(in: panel, tag: firstTag) {
+                    appliedMode = .searchField
+                }
             }
 
             // Only show the quiet confirmation pill when Kondo actually filtered the dialog.
             guard let appliedMode else { return }
             self.activeFilterMode = appliedMode
             self.onPrediction?(prediction)
-            self.indicator.show(label: firstTag, anchorFrame: frame)
+            self.indicator.show(label: prediction.displayLabel, anchorFrame: frame)
         }
+    }
+
+    private static func buildSearchQuery(for prediction: UploadPrediction) -> String {
+        let matchedNames = prediction.matchedFiles.prefix(4).map { file -> String in
+            let stem = URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent
+            return stem.contains(" ") ? "\"\(stem)\"" : stem
+        }
+        return matchedNames.joined(separator: " OR ")
     }
 }

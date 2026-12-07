@@ -286,9 +286,11 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
     }
     let w2Plan = try await organizer.plan(for: w2URL, in: dir, engine: taxEngine)
     #expect(w2Plan.tags == ["Finance & Legal", "Receipts & Bills", "Sensitive"])
+    #expect(w2Plan.documentTypes.contains(.w2))
     #expect(w2Plan.destinationPath == w2URL.standardizedFileURL.path)
     _ = try await organizer.apply(plan: w2Plan, ledger: ledger)
     #expect(FinderTags.readTagNames(at: w2URL) == ["Finance & Legal", "Receipts & Bills", "Sensitive"])
+    #expect(SpotlightKeywords.readKeywords(at: w2URL).contains(DocumentType.w2.spotlightKeyword))
 
     // 3. Both mode: preserves Doe.provisionprofile (allowRename=false), renames generic IMG_4821.jpg when photos allowRename=true
     var bothConfig = KondoConfig(watchDirectoryPath: dir.path, mode: .both)
@@ -362,4 +364,117 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
     #expect(atsPred.tags == ["Resumes"])
     #expect(atsPred.source == "rule")
     #expect(atsPred.matchedFiles.first?.name == "Alex_Resume_2026.pdf")
+}
+
+// MARK: - Acceptable Document Lists & Spotlight Keywords Tests
+
+@Test func documentRequirementParserHandlesBundlesAndExplicitLists() throws {
+    let identityReq = try #require(
+        DocumentRequirementParser.parse(
+            from: "Upload Proof of Identity\nAcceptable documents:\n• Passport\n• Driver's License\n• State ID"
+        )
+    )
+    #expect(identityReq.displayLabel == "Proof of Identity")
+    #expect(identityReq.documentTypes == [.passport, .driversLicense, .stateID])
+
+    let addressReq = try #require(
+        DocumentRequirementParser.parse(
+            from: "Proof of Address — Please attach a recent utility bill, bank statement, or lease agreement"
+        )
+    )
+    #expect(addressReq.displayLabel == "Proof of Address")
+    #expect(addressReq.documentTypes == [.utilityBill, .bankStatement, .leaseAgreement])
+
+    let explicitTwoReq = try #require(
+        DocumentRequirementParser.parse(from: "Please upload your W-2 or recent pay stub")
+    )
+    #expect(explicitTwoReq.displayLabel == "Pay Stub & W-2")
+    #expect(Set(explicitTwoReq.documentTypes) == Set([.w2, .payStub]))
+
+    let bundleOnlyReq = try #require(
+        DocumentRequirementParser.parse(from: "Upload Proof of Identity")
+    )
+    #expect(bundleOnlyReq.displayLabel == "Proof of Identity")
+    #expect(bundleOnlyReq.documentTypes.contains(.passport))
+    #expect(bundleOnlyReq.documentTypes.contains(.driversLicense))
+}
+
+@Test func spotlightKeywordsAndMultiCriteriaSavedSearch() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let fileURL = dir.appendingPathComponent("scan.pdf")
+    try Data("pdf".utf8).write(to: fileURL)
+    try FinderTags.applyTags(["Finance & Legal"], to: fileURL, colors: ["Finance & Legal": .red])
+
+    try SpotlightKeywords.applyKeywords([DocumentType.passport.spotlightKeyword], to: fileURL)
+    #expect(SpotlightKeywords.readKeywords(at: fileURL) == ["kondo_doc_passport"])
+    // Verify Finder tags were not modified
+    #expect(FinderTags.readTagNames(at: fileURL) == ["Finance & Legal"])
+
+    let data = try FinderTags.buildMultiCriteriaSavedSearchData(
+        keywords: ["kondo_doc_passport", "kondo_doc_drivers_license"],
+        fileNames: ["Passport_Scan.pdf"],
+        scopeURLs: [dir]
+    )
+    let plist = try #require(PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any])
+    let rawQuery = try #require(plist["RawQuery"] as? String)
+    #expect(rawQuery.contains("kMDItemKeywords == \"kondo_doc_passport\"cd"))
+    #expect(rawQuery.contains("kMDItemKeywords == \"kondo_doc_drivers_license\"cd"))
+    #expect(rawQuery.contains(" || "))
+}
+
+@Test func uploadPredictorMatchesAcceptableDocumentLists() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let passport = dir.appendingPathComponent("Passport_Scan.pdf")
+    let license = dir.appendingPathComponent("Drivers_License.jpg")
+    let utility = dir.appendingPathComponent("PGE_Utility_Bill.pdf")
+    let receipt = dir.appendingPathComponent("Uber_Receipt.pdf")
+    let resume = dir.appendingPathComponent("Alex_Resume_2026.pdf")
+    for f in [passport, license, utility, receipt, resume] {
+        try Data("sample".utf8).write(to: f)
+    }
+    try SpotlightKeywords.applyKeywords([DocumentType.passport.spotlightKeyword], to: passport)
+
+    // 1. Proof of Identity matches only passport + driver's license
+    let idPred = await UploadPredictor.predict(
+        context: UploadContext(
+            buttonLabel: "Choose File",
+            windowTitle: "Verify Identity",
+            appName: "Chrome",
+            nearbyText: "Upload Proof of Identity. Acceptable documents: Passport, Driver's License, State ID."
+        ),
+        watchDirectoryURL: dir
+    )
+    #expect(idPred.source == "requirement")
+    #expect(idPred.displayLabel == "Proof of Identity")
+    #expect(Set(idPred.matchedFiles.map(\.name)) == Set(["Passport_Scan.pdf", "Drivers_License.jpg"]))
+
+    // 2. Proof of Address matches utility bill
+    let addrPred = await UploadPredictor.predict(
+        context: UploadContext(
+            buttonLabel: "Upload",
+            windowTitle: "Address Verification",
+            appName: "Arc",
+            nearbyText: "Proof of Address: Utility Bill, Bank Statement, or Lease Agreement"
+        ),
+        watchDirectoryURL: dir
+    )
+    #expect(addrPred.displayLabel == "Proof of Address")
+    #expect(addrPred.matchedFiles.map(\.name) == ["PGE_Utility_Bill.pdf"])
+
+    // 3. Proof of Income with no local W-2/pay stub returns empty matchedFiles (never traps user in empty dialog)
+    let incomePred = await UploadPredictor.predict(
+        context: UploadContext(
+            buttonLabel: "Upload",
+            windowTitle: "Rental Application",
+            appName: "Safari",
+            nearbyText: "Proof of Income: W-2, 1099, or Pay Stub"
+        ),
+        watchDirectoryURL: dir
+    )
+    #expect(incomePred.displayLabel == "Proof of Income")
+    #expect(incomePred.matchedFiles.isEmpty)
 }

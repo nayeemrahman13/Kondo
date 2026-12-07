@@ -7,6 +7,7 @@ public struct OrganizationPlan: Codable, Equatable, Sendable {
     public let categoryId: String
     public let categoryDisplayName: String
     public let tags: [String]
+    public let documentTypes: [DocumentType]
     public let isSensitive: Bool
     public let confidence: Double
     public let source: String
@@ -19,6 +20,7 @@ public struct OrganizationPlan: Codable, Equatable, Sendable {
         categoryId: String,
         categoryDisplayName: String,
         tags: [String],
+        documentTypes: [DocumentType] = [],
         isSensitive: Bool,
         confidence: Double,
         source: String,
@@ -30,6 +32,7 @@ public struct OrganizationPlan: Codable, Equatable, Sendable {
         self.categoryId = categoryId
         self.categoryDisplayName = categoryDisplayName
         self.tags = tags
+        self.documentTypes = documentTypes
         self.isSensitive = isSensitive
         self.confidence = confidence
         self.source = source
@@ -158,6 +161,11 @@ public struct FileOrganizer: Sendable {
             proposedBaseName: proposedBaseName
         )
 
+        let inferredDocTypes = DocumentType.infer(
+            fileName: evidence.fileName,
+            textPreview: evidence.textPreview
+        )
+
         return OrganizationPlan(
             sourcePath: standardizedFile.path,
             destinationPath: dest.path,
@@ -165,6 +173,7 @@ public struct FileOrganizer: Sendable {
             categoryId: primaryCategory.id,
             categoryDisplayName: primaryCategory.displayName,
             tags: tags,
+            documentTypes: inferredDocTypes,
             isSensitive: isSensitive,
             confidence: primaryConfidence,
             source: "d1-2B",
@@ -198,6 +207,10 @@ public struct FileOrganizer: Sendable {
         if plan.mode == .tags || plan.mode == .both {
             try FinderTags.applyTags(plan.tags, to: targetURL, colors: config.tagColorsMap, merge: true)
             appliedTags = plan.tags
+        }
+        if !plan.documentTypes.isEmpty {
+            let keywords = plan.documentTypes.map(\.spotlightKeyword)
+            _ = try? SpotlightKeywords.applyKeywords(keywords, to: targetURL, merge: true)
         }
 
         let decisionData = (try? JSONEncoder().encode(plan)) ?? Data()
