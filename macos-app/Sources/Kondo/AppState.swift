@@ -20,6 +20,7 @@ final class AppState {
     var statusMessage: String = "Ready"
     var lastPredictionSummary: String = "Waiting for an upload dialog…"
     var recentOperations: [OperationRecord] = []
+    let updateManager = UpdateManager()
 
     private let configStore: ConfigStore
     private let modelManager: ModelManager

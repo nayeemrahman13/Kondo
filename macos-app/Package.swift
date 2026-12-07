@@ -8,6 +8,9 @@ let package = Package(
         .library(name: "KondoCore", targets: ["KondoCore"]),
         .executable(name: "Kondo", targets: ["Kondo"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
+    ],
     targets: [
         .target(
             name: "KondoCore",
@@ -17,7 +20,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "Kondo",
-            dependencies: ["KondoCore"],
+            dependencies: [
+                "KondoCore",
+                .product(name: "Sparkle", package: "Sparkle"),
+            ],
             swiftSettings: [
                 .defaultIsolation(MainActor.self),
             ]

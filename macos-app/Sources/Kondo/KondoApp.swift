@@ -11,6 +11,7 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         updateMenuBarItem(visible: state.config.showMenuBarIcon)
+        state.updateManager.start()
 
         if state.config.onboardingCompleted {
             NSApp.setActivationPolicy(.accessory)
@@ -106,6 +107,9 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
                 let settingsItem = NSMenuItem(title: "Open Kondo Settings…", action: #selector(showSettingsWindow), keyEquivalent: ",")
                 settingsItem.target = self
                 menu.addItem(settingsItem)
+                let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+                updatesItem.target = self
+                menu.addItem(updatesItem)
                 menu.addItem(.separator())
                 let quitItem = NSMenuItem(title: "Quit Kondo", action: #selector(quitApp), keyEquivalent: "q")
                 quitItem.target = self
@@ -117,6 +121,10 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
             NSStatusBar.system.removeStatusItem(existing)
             statusItem = nil
         }
+    }
+
+    @objc private func checkForUpdates() {
+        state.updateManager.checkForUpdates()
     }
 
     @objc private func quitApp() {

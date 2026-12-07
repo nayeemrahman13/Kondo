@@ -123,6 +123,41 @@ struct SettingsView: View {
                         onMenuBarVisibilityChanged(newValue)
                     }
             }
+
+            Section("Updates") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Kondo \(state.updateManager.currentVersionDisplay)")
+                            .font(.body)
+                        if let lastCheck = state.updateManager.lastUpdateCheckDate {
+                            Text("Last checked \(lastCheck, style: .relative) ago")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else if !state.updateManager.isConfigured {
+                            Text("Updates are enabled when running from Kondo.app")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button("Check for Updates…") {
+                        state.updateManager.checkForUpdates()
+                    }
+                    .disabled(!state.updateManager.canCheckForUpdates)
+                }
+
+                Toggle("Automatically check for updates", isOn: Binding(
+                    get: { state.updateManager.automaticallyChecksForUpdates },
+                    set: { state.updateManager.automaticallyChecksForUpdates = $0 }
+                ))
+                .disabled(!state.updateManager.isConfigured)
+
+                Toggle("Automatically download and install updates", isOn: Binding(
+                    get: { state.updateManager.automaticallyDownloadsUpdates },
+                    set: { state.updateManager.automaticallyDownloadsUpdates = $0 }
+                ))
+                .disabled(!state.updateManager.isConfigured)
+            }
         }
         .formStyle(.grouped)
         .padding(.vertical, 8)
