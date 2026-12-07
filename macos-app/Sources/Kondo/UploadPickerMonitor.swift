@@ -14,6 +14,11 @@ private struct ClickSnapshot: Sendable {
     let nearbyText: String
 }
 
+private enum AppliedFilterMode {
+    case sidebar
+    case searchField
+}
+
 private let browserHints: [String] = [
     "chrome", "arc", "brave", "edge", "safari", "firefox",
     "opera", "zen", "dia", "vivaldi", "chromium",
@@ -401,53 +406,70 @@ private func populateSearchField(in panel: AXUIElement, tag: String) -> Bool {
     return false
 }
 
-private func navigatePanelToFile(_ path: String) {
-    let pasteboard = NSPasteboard.general
-    let previousClipboard = pasteboard.string(forType: .string)
-    pasteboard.clearContents()
-    pasteboard.setString(path, forType: .string)
-
-    let src = CGEventSource(stateID: .hidSystemState)
-    let keyG: CGKeyCode = 5
-    let keyV: CGKeyCode = 9
-
-    if let down = CGEvent(keyboardEventSource: src, virtualKey: keyG, keyDown: true),
-       let up = CGEvent(keyboardEventSource: src, virtualKey: keyG, keyDown: false) {
-        down.flags = [.maskCommand, .maskShift]
-        up.flags = [.maskCommand, .maskShift]
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
-    }
-
-    Task {
-        try? await Task.sleep(for: .milliseconds(140))
-        if let down = CGEvent(keyboardEventSource: src, virtualKey: keyV, keyDown: true),
-           let up = CGEvent(keyboardEventSource: src, virtualKey: keyV, keyDown: false) {
-            down.flags = [.maskCommand]
-            up.flags = [.maskCommand]
-            down.post(tap: .cghidEventTap)
-            up.post(tap: .cghidEventTap)
+@discardableResult
+private func clearSearchField(in panel: AXUIElement) -> Bool {
+    let nodes = collectTree(panel, maxDepth: 7, maxNodes: 260)
+    for node in nodes {
+        let role = axAttributeString(node, kAXRoleAttribute) ?? ""
+        let subrole = axAttributeString(node, kAXSubroleAttribute) ?? ""
+        if subrole == kAXSearchFieldSubrole || (role == kAXTextFieldRole && subrole.lowercased().contains("search")) {
+            // Prefer pressing the search field's native clear button if present
+            if let cancelBtn = axAttributeElement(node, kAXCancelButtonAttribute),
+               AXUIElementPerformAction(cancelBtn, kAXPressAction as CFString) == .success {
+                return true
+            }
+            for child in axAttributeChildren(node) {
+                let cRole = axAttributeString(child, kAXRoleAttribute) ?? ""
+                let cDesc = (axAttributeString(child, kAXDescriptionAttribute) ?? "").lowercased()
+                if cRole == kAXButtonRole && (cDesc.contains("cancel") || cDesc.contains("clear")) {
+                    if AXUIElementPerformAction(child, kAXPressAction as CFString) == .success {
+                        return true
+                    }
+                }
+            }
+            _ = AXUIElementSetAttributeValue(node, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            if AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, "" as CFTypeRef) == .success {
+                _ = AXUIElementPerformAction(node, kAXConfirmAction as CFString)
+                Task {
+                    try? await Task.sleep(for: .milliseconds(60))
+                    postReturnKey()
+                }
+                return true
+            }
         }
-        try? await Task.sleep(for: .milliseconds(80))
-        postReturnKey()
-        try? await Task.sleep(for: .milliseconds(250))
-        if let previousClipboard {
-            pasteboard.clearContents()
-            pasteboard.setString(previousClipboard, forType: .string)
+    }
+    return false
+}
+
+private func clearAppliedFilter(
+    in panel: AXUIElement,
+    mode: AppliedFilterMode,
+    watchDirectoryURL: URL
+) {
+    switch mode {
+    case .searchField:
+        _ = clearSearchField(in: panel)
+    case .sidebar:
+        let restored = selectSidebarLabel(
+            in: panel,
+            candidateLabels: [watchDirectoryURL.lastPathComponent, "Downloads"]
+        )
+        if !restored {
+            _ = clearSearchField(in: panel)
         }
     }
 }
 
-// MARK: - Floating Shelf Panel
+// MARK: - Compact Auto-Fading Filter Indicator Pill
 
-final class FloatingShelfController {
+final class FilterIndicatorController {
     private let panel: NSPanel
-    var onFilterRequested: ((String) -> Void)?
-    var onDismissed: (() -> Void)?
+    private var autoDismissTask: Task<Void, Never>?
+    var onClearRequested: (() -> Void)?
 
     init() {
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 120),
+            contentRect: NSRect(x: 0, y: 0, width: 220, height: 34),
             styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered,
             defer: false
@@ -460,49 +482,64 @@ final class FloatingShelfController {
         panel.collectionBehavior = [.canJoinAllSpaces, .transient]
     }
 
-    func show(prediction: UploadPrediction, anchorFrame: CGRect?) {
-        let shelfView = FloatingShelfView(
-            prediction: prediction,
-            onSelectFile: { [weak self] file in
+    func show(label: String, anchorFrame: CGRect?) {
+        autoDismissTask?.cancel()
+
+        let indicatorView = FilterIndicatorView(
+            label: label,
+            onClear: { [weak self] in
                 self?.hide()
-                navigatePanelToFile(file.path)
+                self?.onClearRequested?()
             },
-            onFilterTag: { [weak self] tag in
-                self?.onFilterRequested?(tag)
-            },
-            onDismiss: { [weak self] in
-                self?.hide()
-                self?.onDismissed?()
+            onHoverChanged: { [weak self] hovering in
+                guard let self else { return }
+                if hovering {
+                    self.autoDismissTask?.cancel()
+                } else {
+                    self.scheduleAutoDismiss(after: 1.5)
+                }
             }
         )
 
-        let hosting = NSHostingView(rootView: shelfView)
+        let hosting = NSHostingView(rootView: indicatorView)
         hosting.translatesAutoresizingMaskIntoConstraints = false
-        let fitted = hosting.fittingSize
-        let size = NSSize(width: max(380, fitted.width), height: max(48, fitted.height))
+        let size = hosting.fittingSize
+        let origin = centeredOrigin(for: size, anchorFrame: anchorFrame)
 
-        let origin = clampedOrigin(for: size, anchorFrame: anchorFrame)
         panel.contentView = hosting
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
         panel.orderFrontRegardless()
+
+        scheduleAutoDismiss(after: 3.5)
     }
 
     func hide() {
+        autoDismissTask?.cancel()
+        autoDismissTask = nil
         panel.orderOut(nil)
         panel.contentView = nil
     }
 
-    private func clampedOrigin(for size: NSSize, anchorFrame: CGRect?) -> CGPoint {
+    private func scheduleAutoDismiss(after seconds: Double) {
+        autoDismissTask?.cancel()
+        autoDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.hide()
+        }
+    }
+
+    private func centeredOrigin(for size: NSSize, anchorFrame: CGRect?) -> CGPoint {
         let primaryScreen = NSScreen.screens.first
         let primaryHeight = primaryScreen?.frame.height ?? 900
-        let visible = (primaryScreen?.visibleFrame) ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let visible = primaryScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
         var x = visible.midX - size.width / 2
         var y = visible.maxY - size.height - 24
 
         if let anchorFrame {
             let cocoaTop = primaryHeight - anchorFrame.minY
-            x = anchorFrame.minX
+            x = anchorFrame.midX - size.width / 2
             y = cocoaTop + 10
         }
 
@@ -517,13 +554,14 @@ final class FloatingShelfController {
 final class UploadPickerMonitor {
     private static let logger = Logger(subsystem: "com.kondo.app", category: "UploadPickerMonitor")
 
-    private let shelf = FloatingShelfController()
+    private let indicator = FilterIndicatorController()
     private var globalClickMonitor: Any?
     private var workspaceObserver: NSObjectProtocol?
     private var pollTimer: Timer?
     private var lastClick: ClickSnapshot?
     private var handledPanelHash: Int?
     private var activePanel: AXUIElement?
+    private var activeFilterMode: AppliedFilterMode?
     private var ownerPID: pid_t?
     private var isRunning = false
 
@@ -538,14 +576,13 @@ final class UploadPickerMonitor {
         self.configProvider = configProvider
         self.engineProvider = engineProvider
 
-        shelf.onFilterRequested = { [weak self] tag in
-            guard let self, let panel = self.activePanel else { return }
-            if !selectSidebarLabel(in: panel, candidateLabels: [tag]) {
-                _ = populateSearchField(in: panel, tag: tag)
-            }
-        }
-        shelf.onDismissed = { [weak self] in
-            self?.activePanel = nil
+        indicator.onClearRequested = { [weak self] in
+            guard let self,
+                  let panel = self.activePanel,
+                  let mode = self.activeFilterMode else { return }
+            let watchURL = self.configProvider().watchDirectoryURL
+            clearAppliedFilter(in: panel, mode: mode, watchDirectoryURL: watchURL)
+            self.activeFilterMode = nil
         }
     }
 
@@ -554,7 +591,7 @@ final class UploadPickerMonitor {
         guard !isRunning else { return }
         isRunning = true
 
-        // Proactively enable browser AX on activation and immediately dismiss shelf on app switches.
+        // Proactively enable browser AX on activation and immediately dismiss indicator on app switches.
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
@@ -624,8 +661,9 @@ final class UploadPickerMonitor {
     private func dismissActivePanel() {
         handledPanelHash = nil
         activePanel = nil
+        activeFilterMode = nil
         ownerPID = nil
-        shelf.hide()
+        indicator.hide()
     }
 
     private func tick() {
@@ -643,7 +681,6 @@ final class UploadPickerMonitor {
             return
         }
 
-        // Only allow XPC openAndSavePanelService lookup when a browser or recent click is active
         let recentClickActive = lastClick.map { Date().timeIntervalSince($0.timestamp) <= 5.0 } ?? false
         let allowXPC = isBrowserApp(front) || recentClickActive
 
@@ -658,6 +695,7 @@ final class UploadPickerMonitor {
         guard handledPanelHash != panelHash else { return }
         handledPanelHash = panelHash
         activePanel = found.panel
+        activeFilterMode = nil
         ownerPID = front.processIdentifier
 
         let frame = axFrame(found.panel)
@@ -703,21 +741,22 @@ final class UploadPickerMonitor {
                   self.handledPanelHash == panelHash,
                   let panel = self.activePanel else { return }
 
-            self.onPrediction?(prediction)
-
-            // Stay completely silent if there is no confident category match.
-            guard !prediction.tags.isEmpty else {
-                self.shelf.hide()
+            guard autoFilter, let firstTag = prediction.tags.first else {
                 return
             }
 
-            if autoFilter {
-                let selected = selectSidebarLabel(in: panel, candidateLabels: prediction.tags)
-                if !selected, autoSearch, let firstTag = prediction.tags.first {
-                    _ = populateSearchField(in: panel, tag: firstTag)
-                }
+            var appliedMode: AppliedFilterMode?
+            if selectSidebarLabel(in: panel, candidateLabels: prediction.tags) {
+                appliedMode = .sidebar
+            } else if autoSearch, populateSearchField(in: panel, tag: firstTag) {
+                appliedMode = .searchField
             }
-            self.shelf.show(prediction: prediction, anchorFrame: frame)
+
+            // Only show the quiet confirmation pill when Kondo actually filtered the dialog.
+            guard let appliedMode else { return }
+            self.activeFilterMode = appliedMode
+            self.onPrediction?(prediction)
+            self.indicator.show(label: firstTag, anchorFrame: frame)
         }
     }
 }

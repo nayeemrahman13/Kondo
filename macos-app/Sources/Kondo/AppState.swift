@@ -18,7 +18,7 @@ final class AppState {
     var downloadError: String?
     var isTaggingRecent: Bool = false
     var statusMessage: String = "Ready"
-    var lastPredictionSummary: String = "Waiting for an upload dialog…"
+    var lastPredictionSummary: String = "Ready for your next upload"
     var recentOperations: [OperationRecord] = []
     let updateManager = UpdateManager()
 
@@ -53,10 +53,10 @@ final class AppState {
                 engineProvider: { [weak self] in self?.engine }
             )
             monitor.onPrediction = { [weak self] pred in
-                if pred.tags.isEmpty {
-                    self?.lastPredictionSummary = "No exact label match"
+                if let first = pred.tags.first {
+                    self?.lastPredictionSummary = "Showed \(first)"
                 } else {
-                    self?.lastPredictionSummary = "Suggested: \(pred.tags.joined(separator: ", ")) (\(pred.source))"
+                    self?.lastPredictionSummary = "Ready for your next upload"
                 }
             }
             uploadMonitor = monitor
@@ -137,7 +137,7 @@ final class AppState {
                 }
                 self.isModelReady = await manager.isModelReady()
                 self.isDownloadingModel = false
-                self.statusMessage = "Local d1-2B model ready"
+                self.statusMessage = "Ready to organize downloads"
             } catch {
                 self.downloadError = error.localizedDescription
                 self.isDownloadingModel = false

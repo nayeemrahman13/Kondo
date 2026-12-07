@@ -37,7 +37,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Welcome to Kondo")
                     .font(.title2.weight(.semibold))
-                Text("Step \(currentStep + 1) of 3 — Local Finder Tagging & Smart Upload Picker")
+                Text("Step \(currentStep + 1) of 3 — Calm, Automatic Downloads")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -124,10 +124,10 @@ struct OnboardingView: View {
 
     private var stepTwoAccessibility: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("2. Browser Upload Detector")
+            Text("2. Smarter File Uploads")
                 .font(.headline)
 
-            Text("When you click \"Upload Resume\" or \"Attach Receipt\" in Chrome, Arc, Safari, or Firefox, Kondo detects the file picker, filters by the matching Finder tag, and floats a 1-click shelf of your latest files.")
+            Text("When you click \"Upload Resume\" or \"Attach Receipt\" in Chrome, Arc, Safari, or Firefox, Kondo automatically shows your matching files right inside the file dialog — with a quick Clear button whenever you want everything back.")
                 .foregroundStyle(.secondary)
 
             GroupBox {
@@ -157,7 +157,7 @@ struct OnboardingView: View {
                 .padding(8)
             }
 
-            Toggle("Auto-filter file dialogs by predicted tag", isOn: $state.config.autoFilterOpenPanel)
+            Toggle("Automatically show matching files in upload dialogs", isOn: $state.config.autoFilterOpenPanel)
                 .onChange(of: state.config.autoFilterOpenPanel) { _, _ in
                     state.saveConfig()
                 }
@@ -166,19 +166,19 @@ struct OnboardingView: View {
 
     private var stepThreeModelAndLogin: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("3. Local AI Model (100% On-Device)")
+            Text("3. Private On-Device Setup")
                 .font(.headline)
 
-            Text("Kondo uses LiquidAI d1-2B (~1.3 GB) running privately on your Mac to classify PDFs, screenshots, photos, and receipts. No files ever leave your computer.")
+            Text("Kondo runs 100% privately on your Mac to organize PDFs, screenshots, photos, and receipts. Nothing ever leaves your computer.")
                 .foregroundStyle(.secondary)
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("LiquidAI d1-2B (GGUF + Vision)")
+                            Text("On-Device Intelligence")
                                 .font(.subheadline.weight(.medium))
-                            Text(state.isModelReady ? "Downloaded and ready" : "~1.3 GB one-time download")
+                            Text(state.isModelReady ? "Ready on this Mac" : "~1.3 GB one-time download")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

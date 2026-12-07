@@ -44,7 +44,7 @@ struct SettingsView: View {
                     state.saveConfig()
                 }
 
-                Toggle("Apply red \"Sensitive\" tag to private documents", isOn: $state.config.tagSensitive)
+                Toggle("Mark tax, banking, and ID files as Sensitive", isOn: $state.config.tagSensitive)
                     .onChange(of: state.config.tagSensitive) { _, _ in
                         state.saveConfig()
                     }
@@ -64,13 +64,13 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Upload Button Detector") {
-                Toggle("Enable Upload Detector & Floating Shelf", isOn: $state.config.uploadHelperEnabled)
+            Section("Smarter Uploads") {
+                Toggle("Help find matching files when uploading", isOn: $state.config.uploadHelperEnabled)
                     .onChange(of: state.config.uploadHelperEnabled) { _, _ in
                         state.saveConfig()
                     }
 
-                Toggle("Auto-filter Open Panel by predicted tag", isOn: $state.config.autoFilterOpenPanel)
+                Toggle("Jump straight to matching files in file dialogs", isOn: $state.config.autoFilterOpenPanel)
                     .onChange(of: state.config.autoFilterOpenPanel) { _, _ in
                         state.saveConfig()
                     }
@@ -88,16 +88,16 @@ struct SettingsView: View {
                     }
                 }
 
-                LabeledContent("Last Detection") {
+                LabeledContent("Recent Upload") {
                     Text(state.lastPredictionSummary)
                         .foregroundStyle(.secondary)
                         .font(.caption)
                 }
             }
 
-            Section("Local Model & App") {
+            Section("On-Device Intelligence & App") {
                 HStack {
-                    Text("LiquidAI d1-2B Model")
+                    Text("On-Device Intelligence")
                     Spacer()
                     if state.isModelReady {
                         Label("Ready", systemImage: "checkmark.circle.fill")
@@ -203,7 +203,7 @@ struct SettingsView: View {
     private var activityTab: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Recent Tagging & Move History")
+                Text("Recent Activity")
                     .font(.headline)
                 Spacer()
                 Button("Undo Last") {
