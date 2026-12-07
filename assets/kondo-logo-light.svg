@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" width="360" height="120" role="img" aria-labelledby="kondo-light-title kondo-light-desc">
+  <title id="kondo-light-title">Kondo Logo</title>
+  <desc id="kondo-light-desc">Kondo Golden Hour Clarity horizon icon paired with the Kondo wordmark for light backgrounds.</desc>
+  <defs>
+    <clipPath id="squircle-light">
+      <rect x="12" y="12" width="96" height="96" rx="22" ry="22"/>
+    </clipPath>
+    <clipPath id="water-light">
+      <rect x="12" y="74" width="96" height="34"/>
+    </clipPath>
+    <filter id="glow-light" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <filter id="reflect-light" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3.5"/>
+    </filter>
+    <linearGradient id="sky-light" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4B8EDD"/>
+      <stop offset="44%" stop-color="#98BFE8"/>
+      <stop offset="76%" stop-color="#F6DFC9"/>
+      <stop offset="100%" stop-color="#FFCCB0"/>
+    </linearGradient>
+    <linearGradient id="sea-light" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#597CA6"/>
+      <stop offset="30%" stop-color="#335F8A"/>
+      <stop offset="100%" stop-color="#193558"/>
+    </linearGradient>
+    <linearGradient id="rim-light" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.56"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0E1E33" stop-opacity="0.28"/>
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#squircle-light)">
+    <rect x="12" y="12" width="96" height="63" fill="url(#sky-light)"/>
+    <circle cx="60" cy="57" r="20" fill="#FFF4E0" opacity="0.68" filter="url(#glow-light)"/>
+    <circle cx="60" cy="57" r="10.5" fill="#FFFDF8"/>
+    <rect x="12" y="74" width="96" height="34" fill="url(#sea-light)"/>
+    <g clip-path="url(#water-light)">
+      <ellipse cx="60" cy="75" rx="17" ry="6.5" fill="#FFE7CC" opacity="0.62" filter="url(#reflect-light)"/>
+      <rect x="50" y="76.5" width="20" height="1.2" rx="0.6" fill="#FFF4E3" opacity="0.55"/>
+      <rect x="53.5" y="79.5" width="13" height="1" rx="0.5" fill="#FFE3C4" opacity="0.36"/>
+    </g>
+    <rect x="12" y="73.5" width="96" height="1" fill="#FFF3E0" opacity="0.85"/>
+  </g>
+  <rect x="12.6" y="12.6" width="94.8" height="94.8" rx="21.4" ry="21.4" fill="none" stroke="url(#rim-light)" stroke-width="1.2"/>
+
+  <text
+    x="128"
+    y="76"
+    font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Helvetica Neue', sans-serif"
+    font-size="48"
+    font-weight="600"
+    letter-spacing="-1.2"
+    fill="#1D1D1F">Kondo</text>
+</svg>

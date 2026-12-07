@@ -1,4 +1,10 @@
-# Kondo
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/kondo-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/kondo-logo-light.svg">
+    <img alt="Kondo" src="assets/kondo-logo-light.svg" width="240">
+  </picture>
+</p>
 
 **Kondo** is an open-source, 100% on-device macOS Downloads tagger and smart browser upload picker powered by Liquid AI's **`d1-2B`** decision model.
 

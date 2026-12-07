@@ -1,3 +1,4 @@
+import AppKit
 import KondoCore
 import SwiftUI
 
@@ -32,9 +33,7 @@ struct OnboardingView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Image(systemName: "tag.square.fill")
-                .font(.system(size: 32))
-                .foregroundStyle(.tint)
+            appIconView
             VStack(alignment: .leading, spacing: 2) {
                 Text("Welcome to Kondo")
                     .font(.title2.weight(.semibold))
@@ -46,6 +45,26 @@ struct OnboardingView: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)
+    }
+
+    @ViewBuilder
+    private var appIconView: some View {
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
+           let iconImage = NSImage(contentsOf: iconURL) {
+            Image(nsImage: iconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 44, height: 44)
+        } else if let appIcon = NSApp.applicationIconImage {
+            Image(nsImage: appIcon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 44, height: 44)
+        } else {
+            Image(systemName: "sun.horizon.fill")
+                .font(.system(size: 32))
+                .foregroundStyle(.tint)
+        }
     }
 
     private var stepOneDownloadsAndTagging: some View {

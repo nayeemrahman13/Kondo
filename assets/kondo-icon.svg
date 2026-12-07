@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="kondo-c3-title kondo-c3-desc">
+  <title id="kondo-c3-title">Kondo Logo — Golden Hour Clarity</title>
+  <desc id="kondo-c3-desc">A warm, serene Apple-style macOS squircle icon depicting a powder-blue to soft-apricot golden-hour horizon with a glowing sun orb over calm twilight water.</desc>
+  <defs>
+    <clipPath id="squircle-c3">
+      <rect x="24" y="24" width="464" height="464" rx="108" ry="108"/>
+    </clipPath>
+    <clipPath id="water-clip-c3">
+      <rect x="24" y="324" width="464" height="164"/>
+    </clipPath>
+    <filter id="soft-blur-c3" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <filter id="glow-blur-c3" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="30"/>
+    </filter>
+    <linearGradient id="sky-c3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4B8EDD"/>
+      <stop offset="44%" stop-color="#98BFE8"/>
+      <stop offset="76%" stop-color="#F6DFC9"/>
+      <stop offset="100%" stop-color="#FFCCB0"/>
+    </linearGradient>
+    <linearGradient id="sea-c3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#597CA6"/>
+      <stop offset="30%" stop-color="#335F8A"/>
+      <stop offset="100%" stop-color="#193558"/>
+    </linearGradient>
+    <linearGradient id="rim-c3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.56"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0E1E33" stop-opacity="0.28"/>
+    </linearGradient>
+    <radialGradient id="top-sheen-c3" cx="50%" cy="6%" r="65%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <g clip-path="url(#squircle-c3)">
+    <!-- Golden-hour clear sky -->
+    <rect x="24" y="24" width="464" height="302" fill="url(#sky-c3)"/>
+    <!-- Soft warm halo around the sun -->
+    <circle cx="256" cy="242" r="98" fill="#FFF4E0" opacity="0.68" filter="url(#glow-blur-c3)"/>
+    <!-- Crisp sun orb poised above the horizon -->
+    <circle cx="256" cy="242" r="50" fill="#FFFDF8"/>
+    <!-- Calm twilight sea -->
+    <rect x="24" y="324" width="464" height="164" fill="url(#sea-c3)"/>
+    <!-- Soft diffused golden reflection clipped to water -->
+    <g clip-path="url(#water-clip-c3)">
+      <ellipse cx="256" cy="328" rx="84" ry="32" fill="#FFE7CC" opacity="0.62" filter="url(#soft-blur-c3)"/>
+      <ellipse cx="256" cy="364" rx="50" ry="26" fill="#FFD1AE" opacity="0.26" filter="url(#soft-blur-c3)"/>
+      <rect x="208" y="335" width="96" height="3.5" rx="1.75" fill="#FFF4E3" opacity="0.52"/>
+      <rect x="224" y="349" width="64" height="3" rx="1.5" fill="#FFE3C4" opacity="0.34"/>
+      <rect x="236" y="363" width="40" height="2.5" rx="1.25" fill="#FFD3B0" opacity="0.22"/>
+    </g>
+    <!-- Warm horizon rim -->
+    <rect x="24" y="323" width="464" height="2.2" fill="#FFF3E0" opacity="0.85"/>
+    <!-- Subtle top glass sheen -->
+    <rect x="24" y="24" width="464" height="210" fill="url(#top-sheen-c3)"/>
+  </g>
+
+  <rect x="25.5" y="25.5" width="461" height="461" rx="106.5" ry="106.5" fill="none" stroke="url(#rim-c3)" stroke-width="3"/>
+</svg>
