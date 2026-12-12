@@ -41,6 +41,14 @@ swift test
 ./scripts/build-app.sh --dmg
 ```
 
+### Find a file from anywhere
+
+After setup, press **Option–Space** or choose **Find a File…** in the Kondo menu. General settings has a shortcut toggle and a button that also works if another app uses the shortcut.
+
+Start typing a filename, tag, folder, or a phrase like “Stripe invoices last month”. The palette searches the watched folder and its immediate subfolders, including locally indexed Spotlight text where available. Date filters use modification time. The list shows up to 40 matches. An empty query shows recent files.
+
+Use ↑ and ↓ to select, Return to open, Command–Return to reveal in Finder, and Command–Y to preview. Space previews after navigating with the arrow keys. Escape exits preview or closes search. No Accessibility permission is required for the shortcut.
+
 ### Optional: Bundle `llama-server` for Zero-Dependency Distribution
 
 Kondo uses `LiquidAI/d1-2B-GGUF` (`d1-2B-Q4_K_M.gguf` + `mmproj-d1-2B-Q8_0.gguf`, downloaded on first launch into `~/Library/Application Support/Kondo/models/`) served locally by `llama-server`'s `/v1/systemone` endpoint.

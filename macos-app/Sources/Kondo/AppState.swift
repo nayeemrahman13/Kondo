@@ -20,6 +20,7 @@ final class AppState {
     var statusMessage: String = "Ready"
     var lastPredictionSummary: String = "Ready for your next upload"
     var recentOperations: [OperationRecord] = []
+    let search = SearchController()
     let updateManager = UpdateManager()
 
     let catalog: FileCatalog
@@ -44,6 +45,7 @@ final class AppState {
     }
 
     func startServices() {
+        search.start()
         Task {
             isModelReady = await modelManager.isModelReady()
             await refreshOperations()
@@ -70,6 +72,7 @@ final class AppState {
     }
 
     func shutdownServices() {
+        search.stop()
         statusPollTask?.cancel()
         statusPollTask = nil
         watcher?.stop()

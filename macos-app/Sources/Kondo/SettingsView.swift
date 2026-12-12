@@ -126,6 +126,16 @@ struct SettingsView: View {
 
     private var general: some View {
         Form {
+            Section("File search") {
+                Toggle("Use ⌥Space to find files", isOn: Binding(
+                    get: { state.search.enabled }, set: { state.search.setEnabled($0) }
+                ))
+                if state.search.enabled && !state.search.registered {
+                    Text("Shortcut unavailable. Turn it off and on to retry, or open search here.")
+                        .foregroundStyle(.secondary)
+                }
+                Button("Find a File…") { state.search.toggle(state: state) }
+            }
             Section("Startup") {
                 StartupControls(state: state, onMenuBarVisibilityChanged: onMenuBarVisibilityChanged)
             }
