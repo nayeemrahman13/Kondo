@@ -115,8 +115,8 @@ public struct FileOrganizer: Sendable {
         let primaryCategory = config.category(for: primaryId)
 
         let sensitiveAnswer = response.answers["is_sensitive"]
-        let sensitiveConf = sensitiveAnswer?.confidence ?? 1.0
-        let isSensitive = (sensitiveAnswer?.value == true) && (sensitiveConf >= config.sensitiveThreshold)
+        let sensitiveConf = sensitiveAnswer?.effectiveConfidence ?? 0.0
+        let isSensitive = (sensitiveAnswer?.isAffirmative == true) && (sensitiveConf >= config.sensitiveThreshold)
 
         // Multi-label tag selection from calibrated probabilities
         var selectedCategoryIds: [String] = []

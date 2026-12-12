@@ -155,9 +155,114 @@ elif command -v llama-server >/dev/null 2>&1; then
 fi
 
 if [[ -n "${LLAMA_SERVER_SRC}" ]]; then
-    echo "==> Bundling llama-server from ${LLAMA_SERVER_SRC}..."
-    cp "${LLAMA_SERVER_SRC}" "${APP_BUNDLE}/Contents/Helpers/llama-server"
-    chmod +x "${APP_BUNDLE}/Contents/Helpers/llama-server"
+    echo "==> Bundling self-contained llama-server + dylibs + ggml backends from ${LLAMA_SERVER_SRC}..."
+    HELPERS_DIR="${APP_BUNDLE}/Contents/Helpers"
+    cp "${LLAMA_SERVER_SRC}" "${HELPERS_DIR}/llama-server"
+    chmod 755 "${HELPERS_DIR}/llama-server"
+
+    # Copy ggml dynamic backend plugins (*.so for Metal / Apple Silicon CPU / BLAS) if present
+    for backend_dir in "/opt/homebrew/opt/ggml/libexec" "/usr/local/opt/ggml/libexec"; do
+        if [[ -d "${backend_dir}" ]]; then
+            for plugin in "${backend_dir}"/*.so; do
+                if [[ -f "${plugin}" ]]; then
+                    cp "${plugin}" "${HELPERS_DIR}/$(basename "${plugin}")"
+                    chmod 755 "${HELPERS_DIR}/$(basename "${plugin}")"
+                fi
+            done
+        fi
+    done
+
+    # Recursively bundle all non-system dylibs and rewrite to @loader_path/
+    python3 - "${HELPERS_DIR}" <<'PY'
+import os
+import shutil
+import subprocess
+import sys
+from collections import deque
+from pathlib import Path
+
+helpers_dir = Path(sys.argv[1])
+search_dirs = [
+    Path("/opt/homebrew/opt/llama.cpp/lib"),
+    Path("/opt/homebrew/opt/ggml/lib"),
+    Path("/opt/homebrew/opt/libomp/lib"),
+    Path("/opt/homebrew/opt/openssl@4/lib"),
+    Path("/opt/homebrew/lib"),
+    Path("/usr/local/lib"),
+]
+
+def list_deps(binary: Path) -> list[str]:
+    out = subprocess.check_output(["otool", "-L", str(binary)], text=True)
+    deps = []
+    for line in out.splitlines()[1:]:
+        dep = line.strip().split(" (", 1)[0]
+        if not dep:
+            continue
+        if dep.startswith("/System/") or dep.startswith("/usr/lib/"):
+            continue
+        deps.append(dep)
+    return deps
+
+def resolve_dep(dep: str, current_src_dir: Path | None) -> Path | None:
+    if dep.startswith("@rpath/") or dep.startswith("@loader_path/"):
+        name = dep.split("/", 1)[1]
+        candidates = ([current_src_dir / name] if current_src_dir else []) + [d / name for d in search_dirs]
+        for c in candidates:
+            if c.exists():
+                return c.resolve()
+        return None
+    p = Path(dep)
+    return p.resolve() if p.exists() else None
+
+queue: deque[tuple[Path, Path | None]] = deque()
+processed: set[str] = set()
+for item in sorted(helpers_dir.iterdir()):
+    if item.is_file():
+        queue.append((item, Path("/opt/homebrew/opt/llama.cpp/lib")))
+
+copied_names: set[str] = {p.name for p in helpers_dir.iterdir() if p.is_file()}
+
+while queue:
+    binary, src_dir = queue.popleft()
+    if binary.name in processed:
+        continue
+    processed.add(binary.name)
+
+    deps = list_deps(binary)
+    for dep in deps:
+        dep_name = os.path.basename(dep)
+        if dep_name == binary.name:
+            continue
+        dst = helpers_dir / dep_name
+        resolved = resolve_dep(dep, src_dir)
+        if dep_name not in copied_names:
+            if resolved is None:
+                raise RuntimeError(f"Could not resolve dependency {dep} for {binary.name}")
+            shutil.copy2(resolved, dst)
+            os.chmod(dst, 0o755)
+            copied_names.add(dep_name)
+            queue.append((dst, resolved.parent))
+        new_ref = f"@loader_path/{dep_name}"
+        if dep != new_ref:
+            subprocess.check_call(["install_name_tool", "-change", dep, new_ref, str(binary)])
+
+    if binary.suffix in (".dylib", ".so"):
+        subprocess.check_call(["install_name_tool", "-id", f"@loader_path/{binary.name}", str(binary)])
+
+# Ensure llama-server has @loader_path in LC_RPATH
+llama_bin = helpers_dir / "llama-server"
+rpath_out = subprocess.check_output(["otool", "-l", str(llama_bin)], text=True)
+if "@loader_path" not in rpath_out:
+    subprocess.check_call(["install_name_tool", "-add_rpath", "@loader_path", str(llama_bin)])
+
+print(f"Bundled {len(copied_names)} files in Contents/Helpers/")
+PY
+
+    # Verify zero /opt/homebrew or /usr/local links remain
+    if otool -L "${HELPERS_DIR}"/* | grep -E "/opt/homebrew|/usr/local"; then
+        echo "Error: Non-relocated Homebrew/local library path remains in Contents/Helpers/" >&2
+        exit 1
+    fi
 else
     echo "==> Note: llama-server not found on host; skipping helper bundling (install via 'brew install llama.cpp' to bundle)."
 fi
@@ -196,6 +301,13 @@ for nested in \
     fi
 done
 
+if [[ -d "${APP_BUNDLE}/Contents/Helpers" ]]; then
+    for helper_lib in "${APP_BUNDLE}/Contents/Helpers"/*.dylib "${APP_BUNDLE}/Contents/Helpers"/*.so; do
+        if [[ -f "${helper_lib}" ]]; then
+            sign_item "${helper_lib}"
+        fi
+    done
+fi
 if [[ -x "${APP_BUNDLE}/Contents/Helpers/llama-server" ]]; then
     sign_item "${APP_BUNDLE}/Contents/Helpers/llama-server"
 fi

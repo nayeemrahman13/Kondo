@@ -50,6 +50,7 @@ public struct SystemOneAnswer: Decodable, Sendable, Equatable {
     public let confidence: Double?
     public let probabilities: [String: Double]?
     public let value: Bool?
+    public let noul: Double?
     public let score: Double?
 
     public init(
@@ -57,13 +58,27 @@ public struct SystemOneAnswer: Decodable, Sendable, Equatable {
         confidence: Double? = nil,
         probabilities: [String: Double]? = nil,
         value: Bool? = nil,
+        noul: Double? = nil,
         score: Double? = nil
     ) {
         self.choice = choice
         self.confidence = confidence
         self.probabilities = probabilities
         self.value = value
+        self.noul = noul
         self.score = score
+    }
+
+    public var isAffirmative: Bool {
+        if let value { return value }
+        if let noul { return noul >= 0.5 }
+        return false
+    }
+
+    public var effectiveConfidence: Double {
+        if let confidence { return confidence }
+        if let noul { return noul }
+        return 0.0
     }
 }
 
@@ -140,15 +155,15 @@ public enum DecisionEngineError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .binaryNotFound:
-            "llama-server binary not found. Bundle llama-server in Kondo.app or install via Homebrew (brew install llama.cpp)."
+            "On-device intelligence engine is unavailable in this build. Please reinstall Kondo."
         case .modelNotDownloaded:
-            "LiquidAI d1-2B model files are not downloaded yet."
+            "On-device intelligence isn't downloaded yet. Click Download in Settings."
         case .serverStartFailed(let msg):
-            "Failed to start local d1-2B server: \(msg)"
+            "Could not start on-device intelligence: \(msg)"
         case .httpError(let code, let body):
-            "d1-2B server returned HTTP \(code): \(body)"
+            "On-device intelligence returned an error (HTTP \(code)): \(body)"
         case .downloadFailed(let msg):
-            "Model download failed: \(msg)"
+            "Download failed: \(msg)"
         }
     }
 }
@@ -357,6 +372,9 @@ public actor LlamaServerEngine: DecisionEngine {
             "-b", "8192",
             "-ub", "8192",
         ]
+        var env = ProcessInfo.processInfo.environment
+        env["GGML_BACKEND_DIR"] = binary.deletingLastPathComponent().path
+        proc.environment = env
         proc.standardOutput = Pipe()
         proc.standardError = Pipe()
 
