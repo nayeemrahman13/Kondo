@@ -2,17 +2,41 @@
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-    echo "Usage: $0 <version> <build> [--publish]" >&2
-    echo "Example: $0 0.2.0 2 --publish" >&2
+    echo "Usage: $0 <version> <build> [--notarize[=<profile>]] [--publish]" >&2
+    echo "Example: $0 0.1.0 1 --notarize=kondo-notary --publish" >&2
     exit 1
 fi
 
 VERSION="$1"
 BUILD="$2"
+shift 2
+
+NOTARIZE=false
+NOTARY_PROFILE="${KONDO_NOTARY_PROFILE:-kondo-notary}"
 PUBLISH=false
-if [[ "${3:-}" == "--publish" ]]; then
-    PUBLISH=true
-fi
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --notarize)
+            NOTARIZE=true
+            shift
+            ;;
+        --notarize=*)
+            NOTARIZE=true
+            NOTARY_PROFILE="${1#*=}"
+            shift
+            ;;
+        --publish)
+            PUBLISH=true
+            shift
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            echo "Usage: $0 <version> <build> [--notarize[=<profile>]] [--publish]" >&2
+            exit 1
+            ;;
+    esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -25,12 +49,57 @@ APPCAST_PATH="${REPO_ROOT}/appcast.xml"
 
 printf '%s\n%s\n' "${VERSION}" "${BUILD}" > "${APP_ROOT}/VERSION"
 
-echo "==> Building Kondo v${VERSION} (${BUILD})..."
-"${SCRIPT_DIR}/build-app.sh" --dmg --version "${VERSION}" --build "${BUILD}"
+echo "==> Building & deep-signing Kondo v${VERSION} (${BUILD})..."
+"${SCRIPT_DIR}/build-app.sh" --version "${VERSION}" --build "${BUILD}"
+
+if [[ "${NOTARIZE}" == "true" ]]; then
+    NOTARIZE_ZIP="${DIST_DIR}/Kondo-notarize.zip"
+    rm -f "${NOTARIZE_ZIP}"
+    echo "==> Packaging Kondo.app for Apple notarization..."
+    ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${NOTARIZE_ZIP}"
+
+    echo "==> Submitting Kondo.app to Apple Notary Service (profile: ${NOTARY_PROFILE})..."
+    xcrun notarytool submit "${NOTARIZE_ZIP}" --keychain-profile "${NOTARY_PROFILE}" --wait
+    rm -f "${NOTARIZE_ZIP}"
+
+    echo "==> Stapling & validating notarization ticket on Kondo.app..."
+    xcrun stapler staple "${APP_BUNDLE}"
+    xcrun stapler validate "${APP_BUNDLE}"
+    spctl -a -vvv -t exec "${APP_BUNDLE}"
+fi
 
 echo "==> Creating Sparkle update archive ${ZIP_PATH}..."
 rm -f "${ZIP_PATH}"
 ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${ZIP_PATH}"
+
+echo "==> Building ${DMG_PATH}..."
+STAGE_DIR="$(mktemp -d)"
+trap 'rm -rf "${STAGE_DIR}"' EXIT
+cp -R "${APP_BUNDLE}" "${STAGE_DIR}/Kondo.app"
+ln -s /Applications "${STAGE_DIR}/Applications"
+rm -f "${DMG_PATH}"
+hdiutil create \
+    -volname "Kondo" \
+    -srcfolder "${STAGE_DIR}" \
+    -ov \
+    -format UDZO \
+    "${DMG_PATH}"
+
+if [[ "${NOTARIZE}" == "true" ]]; then
+    SIGN_IDENTITY="${KONDO_SIGN_IDENTITY:-}"
+    if [[ -z "${SIGN_IDENTITY}" ]]; then
+        SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/ {print $2; exit}' || true)"
+    fi
+    if [[ -n "${SIGN_IDENTITY}" ]]; then
+        echo "==> Signing ${DMG_PATH}..."
+        codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${DMG_PATH}"
+    fi
+    echo "==> Submitting ${DMG_PATH} to Apple Notary Service..."
+    xcrun notarytool submit "${DMG_PATH}" --keychain-profile "${NOTARY_PROFILE}" --wait
+    echo "==> Stapling & validating ${DMG_PATH}..."
+    xcrun stapler staple "${DMG_PATH}"
+    xcrun stapler validate "${DMG_PATH}"
+fi
 
 SIGN_UPDATE="${APP_ROOT}/.build/artifacts/sparkle/Sparkle/bin/sign_update"
 if [[ ! -x "${SIGN_UPDATE}" ]]; then
@@ -38,7 +107,7 @@ if [[ ! -x "${SIGN_UPDATE}" ]]; then
     exit 1
 fi
 
-echo "==> Signing update archive with EdDSA key (--account kondo)..."
+echo "==> Signing update archive with Sparkle EdDSA key (--account kondo)..."
 SIG_OUTPUT="$("${SIGN_UPDATE}" --account kondo "${ZIP_PATH}")"
 ED_SIG="$(echo "${SIG_OUTPUT}" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')"
 LENGTH="$(echo "${SIG_OUTPUT}" | sed -n 's/.*length="\([^"]*\)".*/\1/p')"
@@ -67,7 +136,6 @@ root = tree.getroot()
 channel = root.find("channel")
 assert channel is not None
 
-# Remove any existing item with the same build number
 for existing in list(channel.findall("item")):
     enc = existing.find("enclosure")
     if enc is not None and enc.get(f"{{{SPARKLE_NS}}}version") == build:
@@ -85,7 +153,6 @@ enclosure.set(f"{{{SPARKLE_NS}}}edSignature", ed_sig)
 enclosure.set("length", length)
 enclosure.set("type", "application/octet-stream")
 
-# Insert new item right after <language>
 insert_idx = len(list(channel))
 for idx, child in enumerate(list(channel)):
     if child.tag == "item":
@@ -98,15 +165,23 @@ PY
 
 if [[ "${PUBLISH}" == "true" ]]; then
     echo "==> Publishing GitHub Release v${VERSION}..."
-    gh release create "v${VERSION}" "${ZIP_PATH}" "${DMG_PATH}" \
+    NOTES=$(cat <<EOF
+## Kondo v${VERSION} (macOS Apple Silicon, macOS 15+)
+
+- **Automatic Colored Finder Tagging**: Keeps \`~/Downloads\` flat and tags new downloads locally on your Mac with bundled \`llama-server\` + \`d1-2B\`.
+- **Smarter File Uploads**: Automatically filters macOS file dialogs to matching documents (including acceptable-document lists like Proof of Identity / Proof of Address) with a quiet auto-fading \`Showing <Category> | Clear\` indicator pill.
+- **Automatic Updates**: Powered by Sparkle 2 with EdDSA signature verification.
+- **Signed & Apple Notarized**: Ready to drag to \`/Applications\` with zero Gatekeeper warnings.
+EOF
+)
+    gh release create "v${VERSION}" "${DMG_PATH}" "${ZIP_PATH}" \
         --repo nayeemrahman13/Kondo \
         --title "Kondo v${VERSION}" \
-        --notes "Kondo v${VERSION} (build ${BUILD})."
+        --notes "${NOTES}"
     echo "==> Published! Now commit and push appcast.xml and macos-app/VERSION to main."
 else
     echo "==> Release artifacts ready:"
     echo "    Zip:     ${ZIP_PATH}"
     echo "    DMG:     ${DMG_PATH}"
     echo "    Appcast: ${APPCAST_PATH}"
-    echo "Re-run with --publish to create the GitHub Release, then commit & push appcast.xml."
 fi
