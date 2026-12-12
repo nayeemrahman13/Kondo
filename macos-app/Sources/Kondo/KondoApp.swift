@@ -88,7 +88,7 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         let hosting = NSHostingController(rootView: rootView)
         let window = NSWindow(contentViewController: hosting)
         window.title = "Kondo Settings"
-        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.center()
         window.delegate = self
         settingsWindow = window
@@ -102,7 +102,7 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         if visible {
             if statusItem == nil {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-                item.button?.image = NSImage(systemSymbolName: "tag.fill", accessibilityDescription: "Kondo")
+                item.button?.image = KondoIcon.menuBarImage()
                 let menu = NSMenu()
                 let settingsItem = NSMenuItem(title: "Open Kondo Settings…", action: #selector(showSettingsWindow), keyEquivalent: ",")
                 settingsItem.target = self

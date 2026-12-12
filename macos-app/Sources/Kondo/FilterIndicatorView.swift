@@ -9,11 +9,10 @@ struct FilterIndicatorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
     @State private var isClearHovered = false
-    @State private var isClearPressed = false
 
     var body: some View {
         HStack(spacing: 8) {
-            kondoIcon
+            KondoIcon(size: 18)
 
             (
                 Text("Showing ")
@@ -22,8 +21,7 @@ struct FilterIndicatorView: View {
                     .foregroundStyle(.primary)
                     .fontWeight(.semibold)
             )
-            .font(.system(size: 12.5))
-            .tracking(-0.1)
+            .font(.callout)
             .lineLimit(1)
 
             Rectangle()
@@ -32,18 +30,17 @@ struct FilterIndicatorView: View {
 
             Button(action: onClear) {
                 Text("Clear")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(isClearHovered ? .primary : .secondary)
                     .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
+                    .frame(minHeight: 24)
                     .background(
                         Capsule(style: .continuous)
                             .fill(isClearHovered ? Color.primary.opacity(0.09) : Color.clear)
                     )
             }
-            .buttonStyle(IndicatorPressButtonStyle(isPressed: $isClearPressed))
-            .scaleEffect(isClearPressed ? 0.96 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: isClearPressed)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Clear filter and show all files")
             .onHover { hovering in
                 isClearHovered = hovering
             }
@@ -51,7 +48,7 @@ struct FilterIndicatorView: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 8)
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
         .fixedSize()
         .background(.regularMaterial, in: Capsule(style: .continuous))
         .overlay {
@@ -85,36 +82,5 @@ struct FilterIndicatorView: View {
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private var kondoIcon: some View {
-        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
-           let iconImage = NSImage(contentsOf: iconURL) {
-            Image(nsImage: iconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 16, height: 16)
-        } else if let appIcon = NSApp.applicationIconImage {
-            Image(nsImage: appIcon)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 16, height: 16)
-        } else {
-            Image(systemName: "sun.horizon.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(.tint)
-        }
-    }
-}
-
-private struct IndicatorPressButtonStyle: ButtonStyle {
-    @Binding var isPressed: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .onChange(of: configuration.isPressed) { _, newValue in
-                isPressed = newValue
-            }
     }
 }

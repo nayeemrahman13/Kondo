@@ -1,252 +1,107 @@
 import AppKit
-import KondoCore
 import SwiftUI
 
 struct OnboardingView: View {
     @Bindable var state: AppState
     let onFinish: () -> Void
 
-    @State private var currentStep = 0
+    @State private var step = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var title: String {
+        switch step {
+        case 0: "Welcome to Kondo"
+        case 1: "Find the right file faster"
+        default: "Set up this Mac"
+        }
+    }
+
+    private var subtitle: String {
+        switch step {
+        case 0: "Choose how Kondo organizes new downloads. With Finder Tags, your files stay where they are."
+        case 1: "When a site asks for a résumé, Kondo can narrow the list to résumés. Choose Clear to see all files again. This step is optional."
+        default: "Kondo classifies files locally. You can also download the model later in Settings."
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    switch currentStep {
-                    case 0:
-                        stepOneDownloadsAndTagging
-                    case 1:
-                        stepTwoAccessibility
-                    default:
-                        stepThreeModelAndLogin
+            VStack(spacing: 8) {
+                if step == 0 {
+                    KondoIcon(size: 64)
+                } else {
+                    Image(systemName: step == 1 ? "doc.text.magnifyingglass" : "laptopcomputer")
+                        .font(.system(size: 44, weight: .medium))
+                        .foregroundStyle(.tint)
+                        .frame(height: 64)
+                        .accessibilityHidden(true)
+                }
+                Text(title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Text(subtitle)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 22)
+            .frame(maxWidth: .infinity)
+            .background {
+                LinearGradient(colors: [.blue.opacity(0.14), .orange.opacity(0.06), .clear],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .id(step)
+
+            Form {
+                switch step {
+                case 0:
+                    Section { FolderAccess(state: state) }
+                    Section { OrganizationControls(state: state) }
+                case 1:
+                    Section("Upload helper") { UploadControls(state: state) }
+                default:
+                    Section { ModelControls(state: state) }
+                    Section("Startup") {
+                        StartupControls(state: state, onMenuBarVisibilityChanged: { _ in })
                     }
                 }
-                .padding(24)
             }
+            .formStyle(.grouped)
+            .toggleStyle(.switch)
+            .id(step)
+
             Divider()
-            footer
-        }
-        .frame(width: 560, height: 470)
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            appIconView
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Welcome to Kondo")
-                    .font(.title2.weight(.semibold))
-                Text("Step \(currentStep + 1) of 3 — Calm, Automatic Downloads")
-                    .font(.subheadline)
+            HStack(spacing: 12) {
+                Text("Step \(step + 1) of 3")
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
-    }
-
-    @ViewBuilder
-    private var appIconView: some View {
-        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
-           let iconImage = NSImage(contentsOf: iconURL) {
-            Image(nsImage: iconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 44, height: 44)
-        } else if let appIcon = NSApp.applicationIconImage {
-            Image(nsImage: appIcon)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 44, height: 44)
-        } else {
-            Image(systemName: "sun.horizon.fill")
-                .font(.system(size: 32))
-                .foregroundStyle(.tint)
-        }
-    }
-
-    private var stepOneDownloadsAndTagging: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("1. Downloads & Tagging Policy")
-                .font(.headline)
-
-            Text("Kondo watches your Downloads folder locally on your Mac. By default, it keeps your folder flat, applies colored macOS Finder tags, and never renames your files.")
-                .foregroundStyle(.secondary)
-
-            GroupBox {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Downloads Folder Access")
-                            .font(.subheadline.weight(.medium))
-                        Text(state.config.watchDirectoryPath)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if state.hasDownloadsAccess {
-                        Label("Granted", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                Spacer()
+                if step > 0 {
+                    Button("Back") { navigate(to: step - 1) }
+                }
+                Button(step == 2 ? "Start Kondo" : "Continue") {
+                    if step < 2 {
+                        navigate(to: step + 1)
                     } else {
-                        Button("Grant Access") {
-                            state.checkDownloadsFolderAccess()
-                        }
+                        state.completeOnboarding()
+                        onFinish()
                     }
                 }
-                .padding(6)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Organization Mode")
-                    .font(.subheadline.weight(.medium))
-                Picker("Organization Mode", selection: $state.config.mode) {
-                    ForEach(OrganizationMode.allCases, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.radioGroup)
-                .labelsHidden()
-                .onChange(of: state.config.mode) { _, _ in
-                    state.saveConfig()
-                }
-                Text(state.config.mode.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Toggle("Also add a red \"Sensitive\" tag to tax, banking, and credential files", isOn: $state.config.tagSensitive)
-                .onChange(of: state.config.tagSensitive) { _, _ in
-                    state.saveConfig()
-                }
-        }
-    }
-
-    private var stepTwoAccessibility: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("2. Smarter File Uploads")
-                .font(.headline)
-
-            Text("When you click \"Upload Resume\" or \"Attach Receipt\" in Chrome, Arc, Safari, or Firefox, Kondo automatically shows your matching files right inside the file dialog — with a quick Clear button whenever you want everything back.")
-                .foregroundStyle(.secondary)
-
-            GroupBox {
-                HStack(spacing: 12) {
-                    Image(systemName: state.isAccessibilityTrusted ? "checkmark.shield.fill" : "hand.raised.circle")
-                        .font(.title2)
-                        .foregroundStyle(state.isAccessibilityTrusted ? .green : .orange)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Accessibility Permission")
-                            .font(.subheadline.weight(.medium))
-                        Text(
-                            state.isAccessibilityTrusted
-                                ? "Enabled — Kondo can detect upload buttons and auto-filter file dialogs."
-                                : "Optional — click below to enable in System Settings. Kondo will never nag you on reboot."
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if !state.isAccessibilityTrusted {
-                        Button("Grant Permission…") {
-                            state.requestAccessibilityPermission()
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-                .padding(8)
-            }
-
-            Toggle("Automatically show matching files in upload dialogs", isOn: $state.config.autoFilterOpenPanel)
-                .onChange(of: state.config.autoFilterOpenPanel) { _, _ in
-                    state.saveConfig()
-                }
-        }
-    }
-
-    private var stepThreeModelAndLogin: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("3. Private On-Device Setup")
-                .font(.headline)
-
-            Text("Kondo runs 100% privately on your Mac to organize PDFs, screenshots, photos, and receipts. Nothing ever leaves your computer.")
-                .foregroundStyle(.secondary)
-
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("On-Device Intelligence")
-                                .font(.subheadline.weight(.medium))
-                            Text(state.isModelReady ? "Ready on this Mac" : "~1.3 GB one-time download")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if state.isModelReady {
-                            Label("Ready", systemImage: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                        } else if state.isDownloadingModel {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Button("Download Model") {
-                                state.downloadModel()
-                            }
-                            .buttonStyle(.borderedProminent)
-                        }
-                    }
-
-                    if let progress = state.downloadProgress, state.isDownloadingModel {
-                        ProgressView(value: progress.fractionCompleted)
-                        Text("Downloading \(progress.currentFile) (\(Int(progress.fractionCompleted * 100))%)…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if let error = state.downloadError {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                }
-                .padding(8)
-            }
-
-            Toggle("Start Kondo automatically when I log in", isOn: Binding(
-                get: { state.config.launchAtLogin },
-                set: { state.setLaunchAtLogin($0) }
-            ))
-
-            Toggle("Show icon in menu bar (off by default — stays invisible)", isOn: $state.config.showMenuBarIcon)
-                .onChange(of: state.config.showMenuBarIcon) { _, _ in
-                    state.saveConfig()
-                }
-        }
-    }
-
-    private var footer: some View {
-        HStack {
-            if currentStep > 0 {
-                Button("Back") {
-                    currentStep -= 1
-                }
-            }
-            Spacer()
-            if currentStep < 2 {
-                Button("Continue") {
-                    currentStep += 1
-                }
-                .buttonStyle(.borderedProminent)
-            } else {
-                Button("Start Kondo") {
-                    state.completeOnboarding()
-                    onFinish()
-                }
+                .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
             }
+            .controlSize(.large)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 16)
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 14)
+        .frame(width: 560, height: 540)
+        .background(.background)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            state.refreshPermissions()
+        }
+    }
+
+    private func navigate(to next: Int) {
+        let instant = reduceMotion || NSApp.currentEvent?.type == .keyDown
+        withAnimation(instant ? nil : .easeOut(duration: 0.16)) { step = next }
     }
 }
