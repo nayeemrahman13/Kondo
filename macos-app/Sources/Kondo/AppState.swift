@@ -22,6 +22,7 @@ final class AppState {
     var recentOperations: [OperationRecord] = []
     let updateManager = UpdateManager()
 
+    let catalog: FileCatalog
     private let configStore: ConfigStore
     private let modelManager: ModelManager
     private let engine: LlamaServerEngine
@@ -34,6 +35,7 @@ final class AppState {
         self.configStore = configStore
         let loaded = configStore.load()
         self.config = loaded
+        self.catalog = FileCatalog(root: loaded.watchDirectoryURL)
         self.modelManager = ModelManager()
         self.engine = LlamaServerEngine()
         self.ledger = try? Ledger()
@@ -258,7 +260,8 @@ final class AppState {
         let newWatcher = DownloadsWatcher(
             watchDirectoryURL: watchURL,
             stabilizeSeconds: currentConfig.stabilizeSeconds,
-            gracePeriodSeconds: currentConfig.gracePeriodSeconds
+            gracePeriodSeconds: currentConfig.gracePeriodSeconds,
+            catalog: catalog
         ) { [weak self] fileURL in
             if let ledgerRef, (try? await ledgerRef.isFileSeen(url: fileURL)) == true {
                 return

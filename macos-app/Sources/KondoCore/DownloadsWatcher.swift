@@ -8,6 +8,7 @@ public final class DownloadsWatcher: @unchecked Sendable {
     private let watchDirectoryURL: URL
     private let stabilizeSeconds: Double
     private let gracePeriodSeconds: Double
+    private let catalog: FileCatalog?
     private let onFileReady: @Sendable (URL) async -> Void
 
     private let queue = DispatchQueue(label: "com.kondo.app.downloads-watcher")
@@ -18,11 +19,13 @@ public final class DownloadsWatcher: @unchecked Sendable {
         watchDirectoryURL: URL,
         stabilizeSeconds: Double = 2.0,
         gracePeriodSeconds: Double = 15.0,
+        catalog: FileCatalog? = nil,
         onFileReady: @escaping @Sendable (URL) async -> Void
     ) {
         self.watchDirectoryURL = watchDirectoryURL.standardizedFileURL
         self.stabilizeSeconds = max(0.25, stabilizeSeconds)
         self.gracePeriodSeconds = max(0.0, gracePeriodSeconds)
+        self.catalog = catalog
         self.onFileReady = onFileReady
     }
 
@@ -60,6 +63,7 @@ public final class DownloadsWatcher: @unchecked Sendable {
             }
             FSEventStreamSetDispatchQueue(stream, queue)
             FSEventStreamStart(stream)
+            if let catalog { Task { await catalog.rebuild() } }
             streamRef = stream
             Self.logger.info("Started watching \(self.watchDirectoryURL.path)")
         }
@@ -80,11 +84,17 @@ public final class DownloadsWatcher: @unchecked Sendable {
         }
     }
 
-    private static let fsEventsCallback: FSEventStreamCallback = { _, info, numEvents, eventPaths, _, _ in
+    private static let fsEventsCallback: FSEventStreamCallback = { _, info, numEvents, eventPaths, flags, _ in
         guard let info else { return }
         let watcher = Unmanaged<DownloadsWatcher>.fromOpaque(info).takeUnretainedValue()
         let cfArray = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue()
         guard let paths = cfArray as? [String] else { return }
+        if let catalog = watcher.catalog {
+            let rescan = (0..<numEvents).contains {
+                flags[$0] & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0
+            }
+            Task { await catalog.update(paths: paths, rescan: rescan) }
+        }
         for idx in 0..<min(numEvents, paths.count) {
             watcher.handleEvent(path: paths[idx])
         }
