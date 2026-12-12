@@ -6,6 +6,7 @@ import OSLog
 import SwiftUI
 
 private struct ClickSnapshot: Sendable {
+    let pid: pid_t
     let timestamp: Date
     let appName: String
     let windowTitle: String
@@ -331,6 +332,7 @@ private func captureClickSnapshot(at screenPoint: CGPoint) -> ClickSnapshot? {
 
     let pageURL = extractBrowserURL(from: appEl, hitElement: hit)
     return ClickSnapshot(
+        pid: app.processIdentifier,
         timestamp: Date(),
         appName: appName,
         windowTitle: windowTitle,
@@ -409,16 +411,6 @@ private func selectSidebarLabel(in panel: AXUIElement, candidateLabels: [String]
     return false
 }
 
-private func postReturnKey() {
-    let src = CGEventSource(stateID: .hidSystemState)
-    let keyReturn: CGKeyCode = 36
-    if let down = CGEvent(keyboardEventSource: src, virtualKey: keyReturn, keyDown: true),
-       let up = CGEvent(keyboardEventSource: src, virtualKey: keyReturn, keyDown: false) {
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
-    }
-}
-
 @discardableResult
 private func populateSearchField(in panel: AXUIElement, tag: String) -> Bool {
     populateSearchQuery(in: panel, query: "tag:\(tag)")
@@ -431,13 +423,10 @@ private func populateSearchQuery(in panel: AXUIElement, query: String) -> Bool {
         let role = axAttributeString(node, kAXRoleAttribute) ?? ""
         let subrole = axAttributeString(node, kAXSubroleAttribute) ?? ""
         if subrole == kAXSearchFieldSubrole || (role == kAXTextFieldRole && subrole.lowercased().contains("search")) {
+            guard (axAttributeString(node, kAXValueAttribute) ?? "").isEmpty else { return false }
             _ = AXUIElementSetAttributeValue(node, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             if AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, query as CFTypeRef) == .success {
                 _ = AXUIElementPerformAction(node, kAXConfirmAction as CFString)
-                Task {
-                    try? await Task.sleep(for: .milliseconds(60))
-                    postReturnKey()
-                }
                 return true
             }
         }
@@ -469,10 +458,6 @@ private func clearSearchField(in panel: AXUIElement) -> Bool {
             _ = AXUIElementSetAttributeValue(node, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             if AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, "" as CFTypeRef) == .success {
                 _ = AXUIElementPerformAction(node, kAXConfirmAction as CFString)
-                Task {
-                    try? await Task.sleep(for: .milliseconds(60))
-                    postReturnKey()
-                }
                 return true
             }
         }
@@ -597,6 +582,8 @@ final class UploadPickerMonitor {
     private var globalClickMonitor: Any?
     private var workspaceObserver: NSObjectProtocol?
     private var pollTimer: Timer?
+    private let catalog: FileCatalog
+    private var retrieval: Task<Void, Never>?
     private var lastClick: ClickSnapshot?
     private var handledPanelHash: Int?
     private var activePanel: AXUIElement?
@@ -609,9 +596,11 @@ final class UploadPickerMonitor {
     var onPrediction: ((UploadPrediction) -> Void)?
 
     init(
+        catalog: FileCatalog,
         configProvider: @escaping () -> KondoConfig,
         engineProvider: @escaping () -> (any DecisionEngine)?
     ) {
+        self.catalog = catalog
         self.configProvider = configProvider
         self.engineProvider = engineProvider
 
@@ -651,7 +640,7 @@ final class UploadPickerMonitor {
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
             let loc = NSEvent.mouseLocation
             Task { @MainActor [weak self] in
-                guard let self, AccessibilityTools.isTrusted() else { return }
+                guard let self, self.configProvider().uploadHelperEnabled, AccessibilityTools.isTrusted() else { return }
                 if let snap = captureClickSnapshot(at: loc) {
                     self.lastClick = snap
                 }
@@ -698,6 +687,7 @@ final class UploadPickerMonitor {
     }
 
     private func dismissActivePanel() {
+        retrieval?.cancel()
         handledPanelHash = nil
         activePanel = nil
         activeFilterMode = nil
@@ -706,9 +696,9 @@ final class UploadPickerMonitor {
     }
 
     private func tick() {
-        guard AccessibilityTools.isTrusted() else { return }
         let config = configProvider()
-        guard config.uploadHelperEnabled else {
+        guard config.uploadHelperEnabled, AccessibilityTools.isTrusted() else {
+            lastClick = nil
             if handledPanelHash != nil {
                 dismissActivePanel()
             }
@@ -720,7 +710,10 @@ final class UploadPickerMonitor {
             return
         }
 
-        let recentClickActive = lastClick.map { Date().timeIntervalSince($0.timestamp) <= 5.0 } ?? false
+        if let click = lastClick, Date().timeIntervalSince(click.timestamp) > 4 { lastClick = nil }
+        let isPanelService = front.bundleIdentifier?.lowercased().contains("openandsavepanelservice") == true
+        if !isPanelService, lastClick?.pid != front.processIdentifier { lastClick = nil }
+        let recentClickActive = lastClick != nil
         let allowXPC = isBrowserApp(front) || recentClickActive
 
         guard let found = findOpenPanel(frontmost: front, allowXPCFallback: allowXPC) else {
@@ -732,6 +725,7 @@ final class UploadPickerMonitor {
 
         let panelHash = Int(CFHash(found.panel))
         guard handledPanelHash != panelHash else { return }
+        dismissActivePanel()
         handledPanelHash = panelHash
         activePanel = found.panel
         activeFilterMode = nil
@@ -739,7 +733,7 @@ final class UploadPickerMonitor {
 
         let frame = axFrame(found.panel)
         let snapshot: ClickSnapshot
-        if let click = lastClick, Date().timeIntervalSince(click.timestamp) <= 4.0 {
+        if let click = lastClick {
             snapshot = click
         } else {
             let frontEl = AXUIElementCreateApplication(front.processIdentifier)
@@ -747,6 +741,7 @@ final class UploadPickerMonitor {
                 .flatMap { axAttributeString($0, kAXTitleAttribute) } ?? ""
             let urlStr = extractBrowserURL(from: frontEl, hitElement: nil)
             snapshot = ClickSnapshot(
+                pid: front.processIdentifier,
                 timestamp: Date(),
                 appName: front.localizedName ?? "",
                 windowTitle: winTitle,
@@ -768,15 +763,18 @@ final class UploadPickerMonitor {
         let autoSearch = config.autoSearchOpenPanel
         let engine = engineProvider()
 
-        Task { [weak self] in
+        lastClick = nil
+        retrieval = Task { [weak self, catalog] in
             let prediction = await UploadPredictor.predict(
                 context: ctx,
                 watchDirectoryURL: watchURL,
                 config: config,
                 engine: engine,
-                useModel: false
+                useModel: false,
+                catalog: catalog
             )
-            guard let self,
+            guard !Task.isCancelled, let self, self.isRunning,
+                  self.configProvider().uploadHelperEnabled, self.configProvider().autoFilterOpenPanel,
                   self.handledPanelHash == panelHash,
                   let panel = self.activePanel else { return }
 
@@ -788,17 +786,20 @@ final class UploadPickerMonitor {
             }
 
             var appliedMode: AppliedFilterMode?
-            if !prediction.documentTypes.isEmpty {
+            let needsNames = prediction.matchedFiles.contains { file in
+                !file.tags.contains(where: prediction.tags.contains)
+            }
+            if !prediction.documentTypes.isEmpty || needsNames || config.mode == .folders {
                 // Fine-grained acceptable document list (e.g. Proof of Identity: Passport, Driver's License, State ID)
                 let savedSearchURL = FileManager.default.homeDirectoryForCurrentUser
                     .appendingPathComponent("Library/Saved Searches/Kondo Matches.savedSearch")
-                try? FinderTags.writeDynamicSavedSearch(
+                let saved: Void? = try? FinderTags.writeDynamicSavedSearch(
                     to: savedSearchURL,
-                    keywords: prediction.spotlightKeywords,
+                    keywords: [],
                     fileNames: prediction.matchedFiles.map(\.name),
                     scopeURLs: [watchURL]
                 )
-                if selectSidebarLabel(in: panel, candidateLabels: ["Kondo Matches"]) {
+                if saved != nil, selectSidebarLabel(in: panel, candidateLabels: ["Kondo Matches"]) {
                     appliedMode = .sidebar
                 } else if autoSearch {
                     let query = Self.buildSearchQuery(for: prediction)
@@ -824,8 +825,8 @@ final class UploadPickerMonitor {
 
     private static func buildSearchQuery(for prediction: UploadPrediction) -> String {
         let matchedNames = prediction.matchedFiles.prefix(4).map { file -> String in
-            let stem = URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent
-            return stem.contains(" ") ? "\"\(stem)\"" : stem
+            let safeName = file.name.replacingOccurrences(of: "\"", with: " ")
+            return "\"\(safeName)\""
         }
         return matchedNames.joined(separator: " OR ")
     }

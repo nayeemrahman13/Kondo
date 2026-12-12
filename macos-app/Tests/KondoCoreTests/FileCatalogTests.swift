@@ -30,3 +30,58 @@ import Testing
     await catalog.update(paths: [], rescan: true)
     #expect(await catalog.snapshot().count == 1)
 }
+
+@Test func retrievalFollowsCurrentFieldAndLiveCatalog() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let catalog = FileCatalog(root: root)
+    let field = UploadContext(buttonLabel: "Upload Resume", windowTitle: "Acme",
+        nearbyText: "Upload cover letter and portfolio\nAccepted file types: .PDF")
+    func results() async -> [String] {
+        await UploadPredictor.predict(context: field, watchDirectoryURL: root, catalog: catalog).matchedFiles.map(\.name)
+    }
+    #expect(await results().isEmpty)
+    let urls = ["Acme_Resume.pdf", "Resume.pdf", "Acme_Resume.txt", "Cover_Letter.pdf"].map {
+        root.appendingPathComponent($0)
+    }
+    for url in urls { try Data().write(to: url) }
+    await catalog.update(paths: urls.map(\.path), rescan: false)
+    #expect(await results() == ["Acme_Resume.pdf", "Resume.pdf"])
+    try fm.removeItem(at: urls[0])
+    #expect(await results() == ["Resume.pdf"])
+}
+
+@Test func watcherRefreshesCatalogWithoutOrganizingFiles() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let catalog = FileCatalog(root: root)
+    let watcher = DownloadsWatcher(watchDirectoryURL: root, gracePeriodSeconds: 60, catalog: catalog) { _ in }
+    watcher.start()
+    defer { watcher.stop() }
+    #expect(await catalog.snapshot().isEmpty)
+    func waitForNames(_ names: [String]) async throws -> Bool {
+        for _ in 0..<60 {
+            if await catalog.snapshot().map(\.name) == names { return true }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return false
+    }
+    let file = root.appendingPathComponent("New.pdf")
+    try Data("test".utf8).write(to: file)
+    #expect(try await waitForNames(["New.pdf"]))
+    let moved = root.appendingPathComponent("Moved.pdf")
+    try fm.moveItem(at: file, to: moved)
+    #expect(try await waitForNames(["Moved.pdf"]))
+    try fm.removeItem(at: moved)
+    #expect(try await waitForNames([]))
+}
+
+@Test func formatHintsAreRestrictedToExplicitLists() {
+    #expect(UploadContext.requiredExtensions(in: "Accepted file types: .PDF, JPG or PNG") == ["jpeg", "jpg", "pdf", "png"])
+    #expect(UploadContext.requiredExtensions(in: "Supported formats: SVG or EPS").isEmpty)
+    #expect(UploadContext.requiredExtensions(in: "Download the PDF instructions").isEmpty)
+}

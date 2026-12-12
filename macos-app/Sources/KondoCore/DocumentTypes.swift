@@ -127,7 +127,7 @@ public enum DocumentType: String, Codable, CaseIterable, Hashable, Sendable {
         }
     }
 
-    fileprivate var matchRegex: String {
+    var matchRegex: String {
         switch self {
         case .passport:
             #"\bpassport\b"#

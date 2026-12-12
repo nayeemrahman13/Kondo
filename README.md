@@ -13,7 +13,7 @@ No cloud APIs, no file uploads, and zero generative-LLM JSON parsing — Kondo r
 ## Core Features
 
 1. **Automatic Colored Finder Tagging**: Watches `~/Downloads` in the background, keeps your folder flat by default, applies multi-label macOS Finder Tags (including a red `Sensitive` tag for tax, banking, and credential files), preserves your original filenames unless you opt in to renaming generic files (like `IMG_4821.jpg`), and logs every action to a local SQLite ledger with 1-click Undo.
-2. **Smart Browser Upload Picker (`tag:Resumes` Auto-Filter + Floating Shelf)**: When you click an upload button in Chrome, Arc, Safari, or Firefox (such as *"Upload Resume"* or a Greenhouse/Lever/Workday apply page), Kondo detects the `NSOpenPanel`, auto-filters by the matching Finder Tag, and floats a 1-click file shelf above the dialog.
+2. **Contextual file retrieval**. Kondo keeps an in-memory list of filenames, Finder tags, Spotlight keywords, and modification dates in the watched folder and one level of subfolders. File events refresh the list. With the upload helper and Accessibility enabled, supported macOS file dialogs use the clicked field, nearby instructions, and window context to narrow matches. Explicit format lists such as “Accepted file types: PDF, DOCX” restrict candidates. Use Clear to remove a filter. You choose the file and submit it yourself.
 3. **Quiet by Default**: Runs silently in the background with no menu bar icon unless you opt in, and never nags for Accessibility permission on reboot.
 
 ---

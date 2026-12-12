@@ -46,20 +46,27 @@ public actor FileCatalog {
 
     public func rebuild() {
         folders.removeAll()
-        entries.removeAll(keepingCapacity: true)
-        loaded = false
+        let result = Self.scan(root)
+        entries = Dictionary(uniqueKeysWithValues: result.files.map { ($0.id, $0) })
+        folders = result.directories
+        loaded = result.success
+    }
+
+    static func scan(_ root: URL) -> (files: [CatalogFile], directories: Set<String>, success: Bool) {
+        var folders = Set<String>()
+        var result: [CatalogFile] = []
         guard let files = FileManager.default.enumerator(at: root,
             includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return }
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return ([], [], false) }
         for case let url as URL in files {
             if files.level >= 2 {
                 files.skipDescendants()
             } else if url.hasDirectoryPath {
                 folders.insert(url.path)
             }
-            if let file = CatalogFile(url) { entries[file.id] = file }
+            if let file = CatalogFile(url) { result.append(file) }
         }
-        loaded = true
+        return (result, folders, true)
     }
 
     /// A directory rename or a dropped event can change an entire subtree.

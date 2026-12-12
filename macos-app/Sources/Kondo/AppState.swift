@@ -51,6 +51,7 @@ final class AppState {
 
         if uploadMonitor == nil {
             let monitor = UploadPickerMonitor(
+                catalog: catalog,
                 configProvider: { [weak self] in self?.config ?? KondoConfig() },
                 engineProvider: { [weak self] in self?.engine }
             )
