@@ -5,125 +5,131 @@ struct SettingsView: View {
     @Bindable var state: AppState
     let onMenuBarVisibilityChanged: (Bool) -> Void
 
-    var body: some View {
-        TabView {
-            generalTab
-                .tabItem {
-                    Label("General", systemImage: "gearshape")
-                }
+    enum Pane: String, CaseIterable {
+        case downloads = "Downloads"
+        case categories = "Categories"
+        case uploads = "Uploads"
+        case activity = "Activity"
+        case general = "General"
 
-            categoriesTab
-                .tabItem {
-                    Label("Categories", systemImage: "tag")
-                }
-
-            activityTab
-                .tabItem {
-                    Label("Activity", systemImage: "clock.arrow.circlepath")
-                }
+        var symbol: String {
+            switch self {
+            case .downloads: "arrow.down.circle"
+            case .categories: "tag"
+            case .uploads: "arrow.up.doc"
+            case .activity: "clock.arrow.circlepath"
+            case .general: "gearshape"
+            }
         }
-        .frame(width: 620, height: 480)
     }
 
-    private var generalTab: some View {
+    @State private var selection: Pane = .downloads
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    KondoIcon(size: 34)
+                    Text("Kondo").font(.title3.bold())
+                }
+                .padding(.leading, 16)
+                .padding(.top, 18)
+
+                List(Pane.allCases, id: \.self, selection: $selection) { pane in
+                    Label {
+                        Text(pane.rawValue)
+                    } icon: {
+                        Image(systemName: pane.symbol)
+                            .foregroundStyle(selection == pane ? Color.primary : Color.accentColor)
+                    }
+                    .padding(.vertical, 6)
+                    .listRowSeparator(.hidden)
+                }
+                .listStyle(.inset)
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, 6)
+            }
+            .frame(width: 180)
+            .background(.regularMaterial)
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(selection.rawValue)
+                    .font(.title.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 22)
+                switch selection {
+                case .downloads: downloads
+                case .categories: categories
+                case .uploads: uploads
+                case .activity: activity
+                case .general: general
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .formStyle(.grouped)
+            .toggleStyle(.switch)
+        }
+        .background(.background)
+        .frame(minWidth: 700, idealWidth: 740, minHeight: 490, idealHeight: 570)
+    }
+
+    private var downloads: some View {
         Form {
-            Section("Downloads & Tagging") {
-                LabeledContent("Watched Folder") {
-                    Text(state.config.watchDirectoryPath)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-
-                Picker("Organization Mode", selection: $state.config.mode) {
-                    ForEach(OrganizationMode.allCases, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .onChange(of: state.config.mode) { _, _ in
-                    state.saveConfig()
-                }
-
-                Toggle("Mark tax, banking, and ID files as Sensitive", isOn: $state.config.tagSensitive)
-                    .onChange(of: state.config.tagSensitive) { _, _ in
-                        state.saveConfig()
-                    }
-
+            Section("Watched folder") { FolderAccess(state: state) }
+            Section("Organization") { OrganizationControls(state: state) }
+            Section("Recent downloads") {
                 HStack {
-                    Button(state.isTaggingRecent ? "Tagging…" : "Tag Recent Downloads") {
-                        state.tagRecentDownloads(limit: 10)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Organize recent files")
+                        Text("Check the 10 newest files and skip those with Finder tags.")
+                            .font(.callout).foregroundStyle(.secondary)
                     }
-                    .disabled(state.isTaggingRecent || !state.isModelReady)
-
                     Spacer()
-
-                    Text(state.statusMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if state.isTaggingRecent {
+                        ProgressView().controlSize(.small)
+                    }
+                    Button(state.isTaggingRecent ? "Organizing…" : "Organize Now") {
+                        state.tagRecentDownloads()
+                    }
+                    .disabled(state.isTaggingRecent || !state.isModelReady || !state.hasDownloadsAccess)
                 }
+                if !state.isModelReady { ModelControls(state: state) }
+                feedback
             }
+        }
+    }
 
-            Section("Smarter Uploads") {
-                Toggle("Help find matching files when uploading", isOn: $state.config.uploadHelperEnabled)
-                    .onChange(of: state.config.uploadHelperEnabled) { _, _ in
-                        state.saveConfig()
-                    }
+    @ViewBuilder private var feedback: some View {
+        if state.statusMessage != "Ready" {
+            Text(state.statusMessage)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+    }
 
-                Toggle("Jump straight to matching files in file dialogs", isOn: $state.config.autoFilterOpenPanel)
-                    .onChange(of: state.config.autoFilterOpenPanel) { _, _ in
-                        state.saveConfig()
-                    }
-
-                HStack {
-                    Text("Accessibility Permission")
-                    Spacer()
-                    if state.isAccessibilityTrusted {
-                        Label("Granted", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    } else {
-                        Button("Grant Permission…") {
-                            state.requestAccessibilityPermission()
-                        }
-                    }
-                }
-
-                LabeledContent("Recent Upload") {
-                    Text(state.lastPredictionSummary)
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                }
+    private var uploads: some View {
+        Form {
+            Section {
+                UploadControls(state: state)
+            } header: {
+                Text("Upload helper")
+            } footer: {
+                Text("For example, when a website asks for a résumé, Kondo can show just your résumés. Choose Clear to see all files again.")
             }
-
-            Section("On-Device Intelligence & App") {
-                HStack {
-                    Text("On-Device Intelligence")
-                    Spacer()
-                    if state.isModelReady {
-                        Label("Ready", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    } else if state.isDownloadingModel {
-                        ProgressView(value: state.downloadProgress?.fractionCompleted ?? 0)
-                            .frame(width: 140)
-                    } else {
-                        Button("Download (~1.3 GB)") {
-                            state.downloadModel()
-                        }
-                    }
-                }
-
-                Toggle("Start Kondo at Login", isOn: Binding(
-                    get: { state.config.launchAtLogin },
-                    set: { state.setLaunchAtLogin($0) }
-                ))
-
-                Toggle("Show Menu Bar Icon", isOn: $state.config.showMenuBarIcon)
-                    .onChange(of: state.config.showMenuBarIcon) { _, newValue in
-                        state.saveConfig()
-                        onMenuBarVisibilityChanged(newValue)
-                    }
+            if state.config.uploadHelperEnabled && state.isAccessibilityTrusted {
+                LabeledContent("Upload activity", value: state.lastPredictionSummary)
             }
+        }
+    }
 
+    private var general: some View {
+        Form {
+            Section("Startup") {
+                StartupControls(state: state, onMenuBarVisibilityChanged: onMenuBarVisibilityChanged)
+            }
+            Section("File classification") { ModelControls(state: state) }
             Section("Updates") {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -159,111 +165,93 @@ struct SettingsView: View {
                 .disabled(!state.updateManager.isConfigured)
             }
         }
-        .formStyle(.grouped)
-        .padding(.vertical, 8)
     }
 
-    private var categoriesTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Enable renaming only for categories with generic filenames (like IMG_4821.jpg or Screenshots). All other files keep their original names.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-
-            List {
+    private var categories: some View {
+        Form {
+            Section {
+                Toggle(isOn: $state.config.renameInTagMode) {
+                    Text("Allow renaming in Finder Tags mode")
+                    Text("Only selected categories can rename generic files like IMG_4821.jpg.")
+                }
+                .onChange(of: state.config.renameInTagMode) { state.saveConfig() }
+            }
+            Section("Rename generic files in these categories") {
                 ForEach($state.config.categories) { $category in
-                    HStack(spacing: 12) {
-                        Circle()
-                            .fill(swiftUIColor(for: category.tagColor))
-                            .frame(width: 10, height: 10)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(category.displayName)
-                                .font(.body.weight(.medium))
-                            Text(category.description)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                        Spacer()
-                        Toggle("Allow Rename", isOn: $category.allowRename)
-                            .toggleStyle(.switch)
-                            .labelsHidden()
-                            .help("Allow renaming generic filenames in \(category.displayName)")
-                            .onChange(of: category.allowRename) { _, _ in
-                                state.saveConfig()
+                    Toggle(isOn: $category.allowRename) {
+                        HStack(spacing: 12) {
+                            Circle().fill(category.tagColor.color).frame(width: 10, height: 10)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(category.displayName).fontWeight(.medium)
+                                Text(category.description)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
+                        }
                     }
-                    .padding(.vertical, 2)
+                    .accessibilityLabel("Rename generic files in \(category.displayName)")
+                    .onChange(of: category.allowRename) { state.saveConfig() }
                 }
             }
         }
     }
 
-    private var activityTab: some View {
+    private var activity: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Recent Activity")
-                    .font(.headline)
+                Text("Latest file changes").foregroundStyle(.secondary)
                 Spacer()
-                Button("Undo Last") {
+                Button("Undo Last", systemImage: "arrow.uturn.backward") {
                     state.undoLastOperation()
                 }
-                .disabled(state.recentOperations.first(where: { $0.status == "applied" }) == nil)
+                .disabled(!state.recentOperations.contains { $0.status == "applied" })
             }
-            .padding(16)
-
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
             Divider()
-
             if state.recentOperations.isEmpty {
-                ContentUnavailableView(
-                    "No Activity Yet",
-                    systemImage: "tray",
-                    description: Text("New downloads tagged by Kondo will appear here with 1-click Undo.")
-                )
+                ContentUnavailableView("No changes yet", systemImage: "tray",
+                    description: Text("When Kondo organizes a file, you can review and undo the change here."))
             } else {
                 List(state.recentOperations) { op in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(URL(fileURLWithPath: op.destPath).lastPathComponent)
-                                .font(.body.weight(.medium))
-                                .strikethrough(op.status == "undone")
-                            HStack(spacing: 6) {
-                                Text(op.appliedTags.joined(separator: ", "))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text("•")
-                                    .foregroundStyle(.tertiary)
-                                Text(op.status == "undone" ? "Undone" : "\(Int(op.confidence * 100))% (\(op.source))")
-                                    .font(.caption)
-                                    .foregroundStyle(op.status == "undone" ? .orange : .secondary)
-                            }
-                        }
-                        Spacer()
-                        if op.status == "applied" {
-                            Button("Undo") {
-                                state.undoOperation(id: op.id)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(.vertical, 2)
+                    activityRow(op)
                 }
+                .listStyle(.inset)
+            }
+            if state.statusMessage != "Ready" {
+                Divider()
+                feedback.padding(12)
             }
         }
     }
 
-    private func swiftUIColor(for tagColor: TagColor) -> Color {
-        switch tagColor {
-        case .none: .secondary.opacity(0.35)
-        case .gray: .gray
-        case .green: .green
-        case .purple: .purple
-        case .blue: .blue
-        case .yellow: .yellow
-        case .red: .red
-        case .orange: .orange
+    private func activityRow(_ op: OperationRecord) -> some View {
+        let name = URL(fileURLWithPath: op.destPath).lastPathComponent
+        let category = state.config.category(for: op.categoryId)
+        let undone = op.status == "undone"
+        return HStack(spacing: 12) {
+            Image(systemName: op.appliedTags.isEmpty ? "folder.fill" : "tag.fill")
+                .foregroundStyle(undone ? Color.secondary : category.tagColor.color)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).fontWeight(.medium).strikethrough(undone)
+                    .lineLimit(1).truncationMode(.middle).help(op.destPath)
+                Text(op.appliedTags.isEmpty ? category.displayName : op.appliedTags.joined(separator: ", "))
+                    .font(.callout).foregroundStyle(.secondary)
+                Text(Date(timeIntervalSince1970: op.createdAt), format: .dateTime.month().day().hour().minute())
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if undone {
+                Text("Undone").foregroundStyle(.secondary)
+            } else if op.status == "applied" {
+                Button("Undo") { state.undoOperation(id: op.id) }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Undo changes to \(name)")
+            }
         }
+        .padding(.vertical, 5)
+        .help("\(Int(op.confidence * 100))% confidence (\(op.source))")
     }
 }

@@ -125,6 +125,7 @@ final class AppState {
 
     func downloadModel() {
         guard !isDownloadingModel else { return }
+        downloadProgress = nil
         isDownloadingModel = true
         downloadError = nil
         let manager = modelManager
@@ -186,7 +187,7 @@ final class AppState {
     func tagRecentDownloads(limit: Int = 10) {
         guard !isTaggingRecent else { return }
         isTaggingRecent = true
-        statusMessage = "Scanning recent downloads…"
+        statusMessage = "Organizing recent downloads…"
         let watchURL = config.watchDirectoryURL
         let currentConfig = config
         let engineRef = engine
@@ -229,14 +230,15 @@ final class AppState {
                     processedCount += 1
                 } catch {
                     statusMessage = "Stopped: \(error.localizedDescription)"
-                    break
+                    await refreshOperations()
+                    return
                 }
             }
             await refreshOperations()
             if processedCount > 0 {
-                statusMessage = "Tagged \(processedCount) recent download(s)"
-            } else if statusMessage == "Scanning recent downloads…" {
-                statusMessage = "Recent downloads are already tagged"
+                statusMessage = "Organized \(processedCount) recent \(processedCount == 1 ? "file" : "files")"
+            } else if statusMessage == "Organizing recent downloads…" {
+                statusMessage = "No untagged files found"
             }
         }
     }
@@ -266,7 +268,7 @@ final class AppState {
                 let plan = try await organizer.plan(for: fileURL, in: watchURL, engine: engineRef)
                 _ = try await organizer.apply(plan: plan, ledger: ledgerRef)
                 await MainActor.run { [weak self] in
-                    self?.statusMessage = "Tagged \(fileURL.lastPathComponent) → \(plan.tags.joined(separator: ", "))"
+                    self?.statusMessage = "Organized \(fileURL.lastPathComponent) → \(plan.tags.joined(separator: ", "))"
                     Task { await self?.refreshOperations() }
                 }
             } catch {
