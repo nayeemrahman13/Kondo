@@ -78,7 +78,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("baseline", "metal", "optimized"), default="optimized",
                         help="Original launch, original with explicit Metal, or optimized text runtime")
-    parser.add_argument("--payments", action="store_true", help="Fit and evaluate a synthetic payment classifier")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--organizer", type=Path, help="Path to the Swift request exporter for the full organizer study")
+    modes.add_argument("--payments", action="store_true", help="Fit and evaluate a synthetic payment classifier")
     parser.add_argument("--server", type=Path, default=shutil.which("llama-server"))
     parser.add_argument("--models", type=Path,
                         default=Path.home() / "Library/Application Support/Kondo/models")
@@ -117,7 +119,10 @@ def main():
             else:
                 raise TimeoutError("Local llama-server did not become ready")
             startup_ms = round(1000 * (time.monotonic() - started))
-            if args.payments:
+            if args.organizer:
+                from organizer_study import run
+                results = run(endpoint, args.organizer, QUESTIONS[1:])
+            elif args.payments:
                 from payments import experiment
                 results = experiment(ask, endpoint)
                 results["questions"] = QUESTIONS
