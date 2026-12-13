@@ -170,9 +170,9 @@ public enum UploadPredictor {
             context.allowedExtensions = UploadContext.requiredExtensions(in: context.buttonLabel + "\n" + context.nearbyText)
         }
 
-        func retrieve(tags: [String] = [], types: [DocumentType] = []) async -> [MatchedFile] {
+        func retrieve(tags: [String] = [], types: [DocumentType] = [], intent: DocumentIntent? = nil) async -> [MatchedFile] {
             let files = await catalog?.snapshot() ?? FileCatalog.scan(watchDirectoryURL).files
-            return rank(files, root: watchDirectoryURL, tags: tags, types: types, context: context, limit: limit)
+            return rank(files, root: watchDirectoryURL, tags: tags, types: types, context: context, limit: limit, config: config, intent: intent)
         }
 
         // 0. Check for fine-grained acceptable document requirements or bundles (e.g. "Proof of Identity: Passport, Driver's License")
@@ -217,7 +217,29 @@ public enum UploadPredictor {
         }
 
         let (tier0Ids, tier0Confidence) = predictTier0(context: context, config: config)
-        if !tier0Ids.isEmpty && (tier0Confidence >= 0.75 || !useModel || engine == nil) {
+        // Keep hard requirements above authoritative. Use D1 for less explicit requests.
+        let prompt = [context.buttonLabel, context.nearbyText].joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let specific = prompt.lowercased().split { !$0.isLetter }.contains {
+            !["upload", "file", "files", "choose", "select", "browse", "attach", "open", "a", "your"].contains($0)
+        }
+        if useModel, specific, let engine,
+           let intent = await DocumentIntent.interpret(prompt, config: config, engine: engine),
+           let category = intent.category,
+           // Never infer a sensitive upload from ambiguous context alone.
+           !["finance_tax", "dev_config"].contains(category) || tier0Ids.contains(category),
+           (tier0Ids.isEmpty || tier0Ids.contains(category) || tier0Ids == ["documents"]) {
+            let tags = [config.category(for: category).displayName]
+            let types = intent.type.map { [$0] } ?? []
+            let matches = await retrieve(tags: tags, types: types, intent: intent)
+            if !matches.isEmpty || intent.wantsPayment || !types.isEmpty {
+                return UploadPrediction(categoryIds: [category], tags: tags,
+                    displayLabel: intent.wantsPayment ? "Proof of payment" : intent.type?.displayName ?? tags[0],
+                    documentTypes: types, confidence: intent.confidence, source: "d1-2B",
+                    matchedFiles: matches, latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000)
+            }
+        }
+        if !tier0Ids.isEmpty {
             let tags = tier0Ids.map { config.category(for: $0).displayName }
             let matched = await retrieve(tags: tags)
             return UploadPrediction(
@@ -228,49 +250,6 @@ public enum UploadPredictor {
                 matchedFiles: matched,
                 latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000.0
             )
-        }
-
-        if useModel, let engine {
-            let stateLines = [
-                "Upload Dialog Context",
-                "Application: \(context.appName.isEmpty ? "(unknown)" : context.appName)",
-                "Window Title: \(context.windowTitle.isEmpty ? "(unknown)" : context.windowTitle)",
-                "Page URL: \(context.pageURL.isEmpty ? "(unknown)" : context.pageURL)",
-                "Clicked Button: \(context.buttonLabel.isEmpty ? "(unknown)" : context.buttonLabel)",
-                "Nearby Text: \(context.nearbyText.isEmpty ? "(none)" : context.nearbyText)",
-                "Allowed Extensions: \(context.allowedExtensions.isEmpty ? "(any)" : context.allowedExtensions.joined(separator: ", "))",
-            ]
-            let questions: [String: SystemOneQuestion] = [
-                "category": .choice(
-                    instructions: "Which download category is the user most likely trying to upload?",
-                    criteria: config.categoryCriteria
-                ),
-            ]
-            if let resp = try? await engine.decide(state: stateLines.joined(separator: "\n"), questions: questions, images: []),
-               let ans = resp.answers["category"] {
-                var selectedIds: [String] = []
-                if let primary = ans.choice, primary != "other", (ans.confidence ?? 0) >= 0.45 {
-                    selectedIds.append(primary)
-                }
-                for (cid, prob) in (ans.probabilities ?? [:]).sorted(by: { $0.value > $1.value }) {
-                    if cid != "other", prob >= config.tagThreshold, !selectedIds.contains(cid) {
-                        selectedIds.append(cid)
-                    }
-                    if selectedIds.count >= config.maxTags {
-                        break
-                    }
-                }
-                let tags = selectedIds.map { config.category(for: $0).displayName }
-                let matched = await retrieve(tags: tags)
-                return UploadPrediction(
-                    categoryIds: selectedIds,
-                    tags: tags,
-                    confidence: ans.confidence ?? 0.0,
-                    source: "d1-2B",
-                    matchedFiles: matched,
-                    latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000.0
-                )
-            }
         }
 
         return UploadPrediction(
@@ -305,7 +284,8 @@ public enum UploadPredictor {
     }
 
     private static func rank(_ files: [CatalogFile], root: URL, tags: [String],
-                             types: [DocumentType], context: UploadContext, limit: Int) -> [MatchedFile] {
+                             types: [DocumentType], context: UploadContext, limit: Int,
+                             config: KondoConfig = KondoConfig(), intent: DocumentIntent? = nil) -> [MatchedFile] {
         let rootDepth = root.pathComponents.count
         let wanted = Set(tags.map { $0.lowercased() })
         let keywords = Set(types.map { $0.spotlightKeyword })
@@ -318,6 +298,7 @@ public enum UploadPredictor {
         }
         let hints = terms([context.buttonLabel, context.nearbyText, context.windowTitle].joined(separator: " "))
             .subtracting(["file", "upload", "choose", "attach", "pdf", "jpg", "png", "the", "your", "and", "for"])
+        let queryTokens = DocumentProfile.tokens(hints.joined(separator: " "))
         var matches: [MatchedFile] = []
         for file in files {
             if Task.isCancelled { return [] }
@@ -327,19 +308,29 @@ public enum UploadPredictor {
             if parent.pathComponents.count > rootDepth, !labels.contains(parent.lastPathComponent) {
                 labels.append(parent.lastPathComponent)
             }
+            let profile = file.profile
+            if intent != nil, profile?.sensitive == true, types.isEmpty, intent?.wantsPayment != true { continue }
+            if let profile, profile.category != "other" {
+                labels.append(config.category(for: profile.category).displayName)
+            }
+            if intent?.wantsPayment == true && (profile?.paymentProbability ?? 0) < 0.7 { continue }
             let overlap = wanted.intersection(labels.map { $0.lowercased() }).count
             let explicit = !keywords.isDisjoint(with: file.keywords.map { $0.lowercased() })
             let inferred = types.contains { type in
                 file.name.replacingOccurrences(of: "_", with: " ")
                     .range(of: type.matchRegex, options: [.regularExpression, .caseInsensitive]) != nil
             }
+            let typeMatch = profile?.type.map(types.contains) == true
             if types.isEmpty {
                 guard wanted.isEmpty || overlap > 0 else { continue }
-            } else if !explicit && !inferred {
+            } else if !typeMatch && !explicit && !inferred {
                 continue
             }
             let relevance = hints.intersection(terms(file.url.deletingPathExtension().lastPathComponent)).count
-            let score = Double(overlap * 4 + min(3, relevance)) + (explicit ? 0.5 : 0)
+            let content = profile?.overlap(queryTokens) ?? 0
+            let semantic = profile.flatMap { intent?.score($0) } ?? 0
+            let evidence = min(4, content) + min(3, relevance) + semantic
+            let score = Double(overlap * 4 + evidence) + (typeMatch ? 2 : 0) + (explicit ? 0.5 : 0)
             matches.append(MatchedFile(path: file.id, name: file.name, tags: file.tags,
                                        modifiedTimestamp: file.modified.timeIntervalSince1970, matchScore: score))
         }

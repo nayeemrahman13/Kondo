@@ -1,5 +1,5 @@
 import Foundation
-import KondoCore
+@testable import KondoCore
 import Testing
 
 @Test func catalogTracksMetadataMovesAndRemovals() async throws {
@@ -84,4 +84,64 @@ import Testing
     #expect(UploadContext.requiredExtensions(in: "Accepted file types: .PDF, JPG or PNG") == ["jpeg", "jpg", "pdf", "png"])
     #expect(UploadContext.requiredExtensions(in: "Supported formats: SVG or EPS").isEmpty)
     #expect(UploadContext.requiredExtensions(in: "Download the PDF instructions").isEmpty)
+}
+
+private struct PaymentModel: DecisionEngine {
+    func decide(state: String, questions: [String: SystemOneQuestion], images: [String]) async throws -> SystemOneResponse {
+        SystemOneResponse(answers: [
+            "category": .init(choice: "receipts", confidence: 0.94),
+            "paid": .init(noul: state.contains("unpaid") ? 0.02 : 0.96),
+            "is_sensitive": .init(noul: 0.01),
+            "document_type": .init(choice: "receipt", confidence: 0.95)
+        ])
+    }
+}
+
+@Test func contextualPaymentRetrievalUsesEvidenceAndFormats() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    for (name, text) in [("a.txt","Cedar unpaid"), ("b.txt","Cedar settled"), ("c.md","Cedar settled"), ("d.txt","Acme settled")] {
+        try Data(text.utf8).write(to: root.appendingPathComponent(name))
+    }
+    let catalog = FileCatalog(root: root)
+    let engine = PaymentModel()
+    for file in await catalog.snapshot() {
+        try await catalog.indexFile(file, config: KondoConfig(), engine: engine)
+    }
+    let result = await UploadPredictor.predict(context: UploadContext(buttonLabel: "Cedar expense reimbursement",
+        allowedExtensions: ["txt"]), watchDirectoryURL: root, engine: engine, useModel: true, catalog: catalog)
+    #expect(result.source == "d1-2B")
+    #expect(result.matchedFiles.map(\.name) == ["b.txt", "d.txt"])
+    let generic = await UploadPredictor.predict(context: UploadContext(buttonLabel: "Choose file"),
+        watchDirectoryURL: root, engine: engine, useModel: true, catalog: catalog)
+    #expect(generic.matchedFiles.isEmpty)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["KONDO_TEST_SERVER"] != nil))
+func livePaymentDialogUsesCachedEvidence() async throws {
+    let engine = LlamaServerEngine(modelsDirectory: KondoPaths.modelsDirectory,
+        port: Int.random(in: 34000...38999), idleTimeoutSeconds: 5,
+        binary: URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["KONDO_TEST_SERVER"])))
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let file = root.appendingPathComponent("scan.txt")
+    try Data("Receipt #651. Acme, 12 Jan. Web hosting $45. Paid via Visa ending 0101. Balance $0.".utf8).write(to: file)
+    let catalog = FileCatalog(root: root)
+    do {
+        let item = try #require(await catalog.snapshot().first)
+        try await catalog.indexFile(item, config: KondoConfig(), engine: engine)
+        let prediction = await UploadPredictor.predict(
+            context: UploadContext(buttonLabel: "proof of payment for an expense reimbursement"),
+            watchDirectoryURL: root, engine: engine, useModel: true, catalog: catalog)
+        #expect(prediction.source == "d1-2B")
+        #expect(prediction.matchedFiles.map(\.name) == ["scan.txt"])
+    } catch {
+        await engine.shutdown()
+        throw error
+    }
+    await engine.shutdown()
 }

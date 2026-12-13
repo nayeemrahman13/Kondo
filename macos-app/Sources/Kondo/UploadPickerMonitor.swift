@@ -759,7 +759,7 @@ final class UploadPickerMonitor {
             pageURL: snapshot.pageURL
         )
         let watchURL = config.watchDirectoryURL
-        let autoFilter = config.autoFilterOpenPanel
+        guard config.autoFilterOpenPanel else { return }
         let autoSearch = config.autoSearchOpenPanel
         let engine = engineProvider()
 
@@ -770,7 +770,7 @@ final class UploadPickerMonitor {
                 watchDirectoryURL: watchURL,
                 config: config,
                 engine: engine,
-                useModel: false,
+                useModel: engine != nil,
                 catalog: catalog
             )
             guard !Task.isCancelled, let self, self.isRunning,
@@ -778,7 +778,7 @@ final class UploadPickerMonitor {
                   self.handledPanelHash == panelHash,
                   let panel = self.activePanel else { return }
 
-            guard autoFilter,
+            guard AccessibilityTools.isTrusted(),
                   !prediction.displayLabel.isEmpty,
                   !prediction.matchedFiles.isEmpty else {
                 // Never filter a file dialog to an empty state; stay silent if nothing matches locally.
@@ -789,7 +789,7 @@ final class UploadPickerMonitor {
             let needsNames = prediction.matchedFiles.contains { file in
                 !file.tags.contains(where: prediction.tags.contains)
             }
-            if !prediction.documentTypes.isEmpty || needsNames || config.mode == .folders {
+            if prediction.source == "d1-2B" || !ctx.allowedExtensions.isEmpty || !prediction.documentTypes.isEmpty || needsNames || config.mode == .folders {
                 // Fine-grained acceptable document list (e.g. Proof of Identity: Passport, Driver's License, State ID)
                 let savedSearchURL = FileManager.default.homeDirectoryForCurrentUser
                     .appendingPathComponent("Library/Saved Searches/Kondo Matches.savedSearch")

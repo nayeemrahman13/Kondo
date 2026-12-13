@@ -54,7 +54,7 @@ final class AppState {
             let monitor = UploadPickerMonitor(
                 catalog: catalog,
                 configProvider: { [weak self] in self?.config ?? KondoConfig() },
-                engineProvider: { [weak self] in self?.engine }
+                engineProvider: { [weak self] in self?.isModelReady == true ? self?.engine : nil }
             )
             monitor.onPrediction = { [weak self] pred in
                 if !pred.displayLabel.isEmpty {
