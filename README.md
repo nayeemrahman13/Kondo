@@ -159,3 +159,9 @@ uv run pytest -m "not integration"
 # Python CLI end-to-end integration test with real LiquidAI/d1-2B-MLX-8bit weights
 uv run pytest -m integration -s
 ```
+
+### On-device document index
+
+Kondo builds profiles when it classifies new downloads. In **General → Document index**, use **Index Existing Files** to include older documents and images in the watched folder and immediate subfolders. This action leaves filenames, tags and locations unchanged. You can stop the job or clear the derived index.
+
+Kondo uses extracted previews, OCR and images where available. In the local Application Support/Kondo/DocumentIndex folder it saves type and category decisions, confidence scores, a payment signal, evidence fingerprints and hashed search terms. It skips term indexing for files identified as sensitive or developer configuration. Hashes are not encryption. The index contains no raw text, thumbnails, filenames or search history. The app invalidates entries on file replacement or changes to size or modification time. Run indexing again to refresh edited files that were not automatically organized.
