@@ -45,7 +45,7 @@ public struct SystemOneRequest: Encodable, Sendable {
     }
 }
 
-public struct SystemOneAnswer: Decodable, Sendable, Equatable {
+public struct SystemOneAnswer: Codable, Sendable, Equatable {
     public let choice: String?
     public let confidence: Double?
     public let probabilities: [String: Double]?
@@ -82,7 +82,7 @@ public struct SystemOneAnswer: Decodable, Sendable, Equatable {
     }
 }
 
-public struct SystemOneResponse: Decodable, Sendable, Equatable {
+public struct SystemOneResponse: Codable, Sendable, Equatable {
     public let answers: [String: SystemOneAnswer]
     public let latencyMs: Double?
 

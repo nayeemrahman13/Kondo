@@ -55,3 +55,9 @@ swift test -c release
 The opt-in test uses concurrent synthetic requests and the app icon. It simulates a memory pressure notification through the handler and uses a shortened idle timeout. Normal idle timeouts are 30 seconds through 8 GiB, 120 seconds through 16 GiB, and 300 seconds above 16 GiB.
 
 The release target is an 8 GiB base M1 MacBook Air. Repeat the profiles and lifecycle test there with a typical browser workload. Check physical footprint, memory pressure, swap growth, and time to the first image when switching from text. The M5 results do not establish M1 performance.
+
+## Payment evidence experiment
+
+Run `python3 optimization/benchmark.py --payments --server "$helper" > build/payments.json` for a local logistic regression experiment with four fixed side questions. The weights train on 24 synthetic snippets. Another 12 select the two thresholds independently. The last 12 evaluate them. No real user documents, cloud services or DSPy reflection calls are involved.
+
+On the M5 Pro both approaches selected a threshold of 0.70 and made one false negative and no false positives on the test split. The Brier score went from 0.062 to 0.047 with the extra questions, while median latency rose from 31 ms to 51 ms. These small synthetic splits cannot establish a general improvement. The fitted weights are experimental and stay outside the app.

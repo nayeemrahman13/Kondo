@@ -78,6 +78,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("baseline", "metal", "optimized"), default="optimized",
                         help="Original launch, original with explicit Metal, or optimized text runtime")
+    parser.add_argument("--payments", action="store_true", help="Fit and evaluate a synthetic payment classifier")
     parser.add_argument("--server", type=Path, default=shutil.which("llama-server"))
     parser.add_argument("--models", type=Path,
                         default=Path.home() / "Library/Application Support/Kondo/models")
@@ -116,7 +117,12 @@ def main():
             else:
                 raise TimeoutError("Local llama-server did not become ready")
             startup_ms = round(1000 * (time.monotonic() - started))
-            results = evaluate(endpoint)
+            if args.payments:
+                from payments import experiment
+                results = experiment(ask, endpoint)
+                results["questions"] = QUESTIONS
+            else:
+                results = evaluate(endpoint)
             results.update(profile=args.profile, startup_ms=startup_ms,
                            explicit_metal="GGML_BACKEND_PATH" in env)
             print(json.dumps(results, indent=2))
