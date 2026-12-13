@@ -13,7 +13,7 @@ No cloud APIs, no file uploads, and zero generative-LLM JSON parsing — Kondo r
 ## Core Features
 
 1. **Automatic Colored Finder Tagging**: Watches `~/Downloads` in the background, keeps your folder flat by default, applies multi-label macOS Finder Tags (including a red `Sensitive` tag for tax, banking, and credential files), preserves your original filenames unless you opt in to renaming generic files (like `IMG_4821.jpg`), and logs every action to a local SQLite ledger with 1-click Undo.
-2. **Smart Browser Upload Picker (`tag:Resumes` Auto-Filter + Floating Shelf)**: When you click an upload button in Chrome, Arc, Safari, or Firefox (such as *"Upload Resume"* or a Greenhouse/Lever/Workday apply page), Kondo detects the `NSOpenPanel`, auto-filters by the matching Finder Tag, and floats a 1-click file shelf above the dialog.
+2. **Contextual file retrieval**. Kondo keeps an in-memory list of filenames, Finder tags, Spotlight keywords, and modification dates in the watched folder and one level of subfolders. File events refresh the list. With the upload helper and Accessibility enabled, supported macOS file dialogs use the clicked field, nearby instructions, and window context to narrow matches. Explicit format lists such as “Accepted file types: PDF, DOCX” restrict candidates. Use Clear to remove a filter. You choose the file and submit it yourself.
 3. **Quiet by Default**: Runs silently in the background with no menu bar icon unless you opt in, and never nags for Accessibility permission on reboot.
 
 ---
@@ -40,6 +40,14 @@ swift test
 # Build, sign (Developer ID if present in Keychain, else ad-hoc), and package Kondo.app + Kondo.dmg
 ./scripts/build-app.sh --dmg
 ```
+
+### Find a file from anywhere
+
+After setup, press **Option–Space** or choose **Find a File…** in the Kondo menu. General settings has a shortcut toggle and a button that also works if another app uses the shortcut.
+
+Start typing a filename, tag, folder, or a phrase like “Stripe invoices last month”. The palette searches the watched folder and its immediate subfolders, including locally indexed Spotlight text where available. Date filters use modification time. The list shows up to 40 matches. An empty query shows recent files.
+
+Use ↑ and ↓ to select, Return to open, Command–Return to reveal in Finder, and Command–Y to preview. Space previews after navigating with the arrow keys. Escape exits preview or closes search. No Accessibility permission is required for the shortcut.
 
 ### Optional: Bundle `llama-server` for Zero-Dependency Distribution
 
@@ -151,3 +159,9 @@ uv run pytest -m "not integration"
 # Python CLI end-to-end integration test with real LiquidAI/d1-2B-MLX-8bit weights
 uv run pytest -m integration -s
 ```
+
+### On-device document index
+
+Kondo builds profiles when it classifies new downloads. In **General → Document index**, use **Index Existing Files** to include older documents and images in the watched folder and immediate subfolders. This action leaves filenames, tags and locations unchanged. You can stop the job or clear the derived index.
+
+Kondo uses extracted previews, OCR and images where available. In the local Application Support/Kondo/DocumentIndex folder it saves type and category decisions, confidence scores, a payment signal, evidence fingerprints and hashed search terms. It skips term indexing for files identified as sensitive or developer configuration. Hashes are not encryption. The index contains no raw text, thumbnails, filenames or search history. The app invalidates entries on file replacement or changes to size or modification time. Run indexing again to refresh edited files that were not automatically organized.

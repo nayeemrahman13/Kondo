@@ -8,6 +8,22 @@ public struct UploadContext: Codable, Equatable, Sendable {
     public var pageURL: String
     public var allowedExtensions: [String]
 
+    // Ignore incidental format mentions in instructions or page titles.
+    public static func requiredExtensions(in prompt: String) -> [String] {
+        let pattern = #"(?im)\b(?:accepted (?:file )?(?:types|formats)|supported (?:file )?(?:types|formats)|allowed (?:file )?(?:types|formats))\s*:\s*([^\n;]+)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: prompt, range: NSRange(prompt.startIndex..., in: prompt)),
+              let range = Range(match.range(at: 1), in: prompt) else { return [] }
+        let supported: Set<String> = ["pdf", "jpg", "jpeg", "png", "webp", "heic", "doc", "docx", "txt",
+                                      "rtf", "csv", "xls", "xlsx", "svg", "gif", "mov", "mp4", "zip"]
+        let words = prompt[range].lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            .filter { !["or", "and"].contains($0) }
+        guard !words.isEmpty, words.allSatisfy(supported.contains) else { return [] }
+        var result = Set(words)
+        if !result.isDisjoint(with: ["jpg", "jpeg"]) { result.formUnion(["jpg", "jpeg"]) }
+        return result.sorted()
+    }
+
     public init(
         buttonLabel: String = "",
         windowTitle: String = "",
@@ -145,9 +161,19 @@ public enum UploadPredictor {
         config: KondoConfig = KondoConfig(),
         engine: (any DecisionEngine)? = nil,
         useModel: Bool = false,
+        catalog: FileCatalog? = nil,
         limit: Int = 8
     ) async -> UploadPrediction {
         let start = CFAbsoluteTimeGetCurrent()
+        var context = context
+        if context.allowedExtensions.isEmpty {
+            context.allowedExtensions = UploadContext.requiredExtensions(in: context.buttonLabel + "\n" + context.nearbyText)
+        }
+
+        func retrieve(tags: [String] = [], types: [DocumentType] = [], intent: DocumentIntent? = nil) async -> [MatchedFile] {
+            let files = await catalog?.snapshot() ?? FileCatalog.scan(watchDirectoryURL).files
+            return rank(files, root: watchDirectoryURL, tags: tags, types: types, context: context, limit: limit, config: config, intent: intent)
+        }
 
         // 0. Check for fine-grained acceptable document requirements or bundles (e.g. "Proof of Identity: Passport, Driver's License")
         let combinedContextText = [
@@ -160,16 +186,23 @@ public enum UploadPredictor {
         .filter { !$0.isEmpty }
         .joined(separator: "\n")
 
+        // A specific field wins over unrelated prompts elsewhere on the same form.
+        let requested = DocumentType.infer(fileName: context.buttonLabel)
+        if requested.count == 1, let type = requested.first {
+            let tag = config.category(for: type.parentCategoryId).displayName
+            let matches = await retrieve(types: [type])
+            if !matches.isEmpty || (type != .resume && type != .receipt) {
+                return UploadPrediction(categoryIds: [type.parentCategoryId], tags: [tag],
+                    displayLabel: type.displayName, documentTypes: [type], spotlightKeywords: [type.spotlightKeyword],
+                    confidence: 0.95, source: "rule", matchedFiles: matches)
+            }
+        }
+
         if let requirement = DocumentRequirementParser.parse(from: combinedContextText) {
             let parentIds = Array(NSOrderedSet(array: requirement.documentTypes.map(\.parentCategoryId))) as? [String] ?? []
             let parentTags = parentIds.map { config.category(for: $0).displayName }
             let keywords = requirement.documentTypes.map(\.spotlightKeyword)
-            let matched = findMatchingFilesForDocumentTypes(
-                in: watchDirectoryURL,
-                documentTypes: requirement.documentTypes,
-                allowedExtensions: context.allowedExtensions,
-                limit: limit
-            )
+            let matched = await retrieve(types: requirement.documentTypes)
             return UploadPrediction(
                 categoryIds: parentIds,
                 tags: parentTags,
@@ -184,14 +217,31 @@ public enum UploadPredictor {
         }
 
         let (tier0Ids, tier0Confidence) = predictTier0(context: context, config: config)
-        if !tier0Ids.isEmpty && (tier0Confidence >= 0.75 || !useModel || engine == nil) {
+        // Keep hard requirements above authoritative. Use D1 for less explicit requests.
+        let prompt = [context.buttonLabel, context.nearbyText].joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let specific = prompt.lowercased().split { !$0.isLetter }.contains {
+            !["upload", "file", "files", "choose", "select", "browse", "attach", "open", "a", "your"].contains($0)
+        }
+        if useModel, specific, let engine,
+           let intent = await DocumentIntent.interpret(prompt, config: config, engine: engine),
+           let category = intent.category,
+           // Never infer a sensitive upload from ambiguous context alone.
+           !["finance_tax", "dev_config"].contains(category) || tier0Ids.contains(category),
+           (tier0Ids.isEmpty || tier0Ids.contains(category) || tier0Ids == ["documents"]) {
+            let tags = [config.category(for: category).displayName]
+            let types = intent.type.map { [$0] } ?? []
+            let matches = await retrieve(tags: tags, types: types, intent: intent)
+            if !matches.isEmpty || intent.wantsPayment || !types.isEmpty {
+                return UploadPrediction(categoryIds: [category], tags: tags,
+                    displayLabel: intent.wantsPayment ? "Proof of payment" : intent.type?.displayName ?? tags[0],
+                    documentTypes: types, confidence: intent.confidence, source: "d1-2B",
+                    matchedFiles: matches, latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000)
+            }
+        }
+        if !tier0Ids.isEmpty {
             let tags = tier0Ids.map { config.category(for: $0).displayName }
-            let matched = findMatchingFiles(
-                in: watchDirectoryURL,
-                forTags: tags,
-                allowedExtensions: context.allowedExtensions,
-                limit: limit
-            )
+            let matched = await retrieve(tags: tags)
             return UploadPrediction(
                 categoryIds: tier0Ids,
                 tags: tags,
@@ -200,54 +250,6 @@ public enum UploadPredictor {
                 matchedFiles: matched,
                 latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000.0
             )
-        }
-
-        if useModel, let engine {
-            let stateLines = [
-                "Upload Dialog Context",
-                "Application: \(context.appName.isEmpty ? "(unknown)" : context.appName)",
-                "Window Title: \(context.windowTitle.isEmpty ? "(unknown)" : context.windowTitle)",
-                "Page URL: \(context.pageURL.isEmpty ? "(unknown)" : context.pageURL)",
-                "Clicked Button: \(context.buttonLabel.isEmpty ? "(unknown)" : context.buttonLabel)",
-                "Nearby Text: \(context.nearbyText.isEmpty ? "(none)" : context.nearbyText)",
-                "Allowed Extensions: \(context.allowedExtensions.isEmpty ? "(any)" : context.allowedExtensions.joined(separator: ", "))",
-            ]
-            let questions: [String: SystemOneQuestion] = [
-                "category": .choice(
-                    instructions: "Which download category is the user most likely trying to upload?",
-                    criteria: config.categoryCriteria
-                ),
-            ]
-            if let resp = try? await engine.decide(state: stateLines.joined(separator: "\n"), questions: questions, images: []),
-               let ans = resp.answers["category"] {
-                var selectedIds: [String] = []
-                if let primary = ans.choice, primary != "other", (ans.confidence ?? 0) >= 0.45 {
-                    selectedIds.append(primary)
-                }
-                for (cid, prob) in (ans.probabilities ?? [:]).sorted(by: { $0.value > $1.value }) {
-                    if cid != "other", prob >= config.tagThreshold, !selectedIds.contains(cid) {
-                        selectedIds.append(cid)
-                    }
-                    if selectedIds.count >= config.maxTags {
-                        break
-                    }
-                }
-                let tags = selectedIds.map { config.category(for: $0).displayName }
-                let matched = findMatchingFiles(
-                    in: watchDirectoryURL,
-                    forTags: tags,
-                    allowedExtensions: context.allowedExtensions,
-                    limit: limit
-                )
-                return UploadPrediction(
-                    categoryIds: selectedIds,
-                    tags: tags,
-                    confidence: ans.confidence ?? 0.0,
-                    source: "d1-2B",
-                    matchedFiles: matched,
-                    latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000.0
-                )
-            }
         }
 
         return UploadPrediction(
@@ -266,96 +268,10 @@ public enum UploadPredictor {
         allowedExtensions: [String] = [],
         limit: Int = 8
     ) -> [MatchedFile] {
-        let fm = FileManager.default
-        let resolvedDir = watchDirectoryURL.standardizedFileURL
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: resolvedDir.path, isDirectory: &isDir), isDir.boolValue else {
-            return []
-        }
-
-        let wantedLower = Set(predictedTags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
-        let extFilter = Set(allowedExtensions.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) }.filter { !$0.isEmpty })
-
-        var candidates: [URL: [String]] = [:]
-
-        func addCandidate(_ url: URL, extraTags: [String] = []) {
-            let name = url.lastPathComponent
-            guard !name.isEmpty, !name.hasPrefix(".") else { return }
-            let ext = url.pathExtension.lowercased()
-            guard !FileExtensionSets.temporary.contains(ext) else { return }
-            if !extFilter.isEmpty && !extFilter.contains(ext) { return }
-
-            let std = url.standardizedFileURL
-            var tags = candidates[std] ?? []
-            for t in FinderTags.readTagNames(at: std) where !tags.contains(t) {
-                tags.append(t)
-            }
-            for t in extraTags where !t.isEmpty && !tags.contains(t) {
-                tags.append(t)
-            }
-            candidates[std] = tags
-        }
-
-        if let topEntries = try? fm.contentsOfDirectory(
-            at: resolvedDir,
-            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            for entry in topEntries {
-                let vals = try? entry.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
-                if vals?.isRegularFile == true {
-                    addCandidate(entry)
-                } else if vals?.isDirectory == true {
-                    let dirName = entry.lastPathComponent
-                    if wantedLower.isEmpty || wantedLower.contains(dirName.lowercased()) {
-                        if let subEntries = try? fm.contentsOfDirectory(
-                            at: entry,
-                            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
-                            options: [.skipsHiddenFiles]
-                        ) {
-                            for sub in subEntries {
-                                if (try? sub.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
-                                    addCandidate(sub, extraTags: [dirName])
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        var ranked: [MatchedFile] = []
-        for (url, tags) in candidates {
-            let attrs = (try? fm.attributesOfItem(atPath: url.path)) ?? [:]
-            let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-            let tagsLower = Set(tags.map { $0.lowercased() })
-            let overlap = wantedLower.intersection(tagsLower).count
-            if !wantedLower.isEmpty && overlap == 0 {
-                continue
-            }
-            let score = Double(overlap) + (mtime / 1e12)
-            ranked.append(
-                MatchedFile(
-                    path: url.path,
-                    name: url.lastPathComponent,
-                    tags: tags,
-                    modifiedTimestamp: mtime,
-                    matchScore: score
-                )
-            )
-        }
-
-        ranked.sort { lhs, rhs in
-            if lhs.matchScore != rhs.matchScore {
-                return lhs.matchScore > rhs.matchScore
-            }
-            return lhs.modifiedTimestamp > rhs.modifiedTimestamp
-        }
-        return Array(ranked.prefix(limit))
+        rank(FileCatalog.scan(watchDirectoryURL).files, root: watchDirectoryURL,
+             tags: predictedTags, types: [], context: UploadContext(allowedExtensions: allowedExtensions), limit: limit)
     }
 
-    /// Finds and ranks local files matching any of the requested fine-grained document types
-    /// (via invisible `kMDItemKeywords` or filename inference).
     public static func findMatchingFilesForDocumentTypes(
         in watchDirectoryURL: URL,
         documentTypes: [DocumentType],
@@ -363,89 +279,67 @@ public enum UploadPredictor {
         limit: Int = 8
     ) -> [MatchedFile] {
         guard !documentTypes.isEmpty else { return [] }
-        let fm = FileManager.default
-        let resolvedDir = watchDirectoryURL.standardizedFileURL
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: resolvedDir.path, isDirectory: &isDir), isDir.boolValue else {
-            return []
-        }
+        return rank(FileCatalog.scan(watchDirectoryURL).files, root: watchDirectoryURL,
+                    tags: [], types: documentTypes, context: UploadContext(allowedExtensions: allowedExtensions), limit: limit)
+    }
 
-        let wantedTypes = Set(documentTypes)
-        let wantedKeywords = Set(documentTypes.map { $0.spotlightKeyword.lowercased() })
-        let extFilter = Set(allowedExtensions.map {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
-                .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    private static func rank(_ files: [CatalogFile], root: URL, tags: [String],
+                             types: [DocumentType], context: UploadContext, limit: Int,
+                             config: KondoConfig = KondoConfig(), intent: DocumentIntent? = nil) -> [MatchedFile] {
+        let rootDepth = root.pathComponents.count
+        let wanted = Set(tags.map { $0.lowercased() })
+        let keywords = Set(types.map { $0.spotlightKeyword })
+        let extensions = Set(context.allowedExtensions.map {
+            $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". \n\t"))
         }.filter { !$0.isEmpty })
-
-        var filesToInspect: [URL] = []
-        if let topEntries = try? fm.contentsOfDirectory(
-            at: resolvedDir,
-            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            for entry in topEntries {
-                let vals = try? entry.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
-                if vals?.isRegularFile == true {
-                    filesToInspect.append(entry)
-                } else if vals?.isDirectory == true {
-                    if let subEntries = try? fm.contentsOfDirectory(
-                        at: entry,
-                        includingPropertiesForKeys: [.isRegularFileKey],
-                        options: [.skipsHiddenFiles]
-                    ) {
-                        for sub in subEntries {
-                            if (try? sub.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
-                                filesToInspect.append(sub)
-                            }
-                        }
-                    }
-                }
+        func terms(_ text: String) -> Set<String> {
+            Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }
+                .filter { $0.count > 2 }.map(String.init))
+        }
+        let hints = terms([context.buttonLabel, context.nearbyText, context.windowTitle].joined(separator: " "))
+            .subtracting(["file", "upload", "choose", "attach", "pdf", "jpg", "png", "the", "your", "and", "for"])
+        let queryTokens = DocumentProfile.tokens(hints.joined(separator: " "))
+        var matches: [MatchedFile] = []
+        for file in files {
+            if Task.isCancelled { return [] }
+            guard extensions.isEmpty || extensions.contains(file.url.pathExtension.lowercased()) else { continue }
+            var labels = file.tags
+            let parent = file.url.deletingLastPathComponent()
+            if parent.pathComponents.count > rootDepth, !labels.contains(parent.lastPathComponent) {
+                labels.append(parent.lastPathComponent)
             }
-        }
-
-        var ranked: [MatchedFile] = []
-        for url in filesToInspect {
-            let name = url.lastPathComponent
-            guard !name.isEmpty, !name.hasPrefix(".") else { continue }
-            let ext = url.pathExtension.lowercased()
-            guard !FileExtensionSets.temporary.contains(ext) else { continue }
-            if !extFilter.isEmpty && !extFilter.contains(ext) { continue }
-
-            let std = url.standardizedFileURL
-            let fileKeywords = Set(SpotlightKeywords.readKeywords(at: std).map { $0.lowercased() })
-            let keywordOverlap = wantedKeywords.intersection(fileKeywords).count
-
-            let inferredTypes = Set(DocumentType.infer(fileName: name))
-            let nameOverlap = wantedTypes.intersection(inferredTypes).count
-
-            let totalOverlap = max(keywordOverlap, nameOverlap)
-            guard totalOverlap > 0 else { continue }
-
-            let attrs = (try? fm.attributesOfItem(atPath: std.path)) ?? [:]
-            let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-            // Prefer explicitly Spotlight-keyword-indexed matches slightly over filename-only matches
-            let keywordBonus = keywordOverlap > 0 ? 0.5 : 0.0
-            let score = Double(totalOverlap) + keywordBonus + (mtime / 1e12)
-
-            ranked.append(
-                MatchedFile(
-                    path: std.path,
-                    name: name,
-                    tags: FinderTags.readTagNames(at: std),
-                    modifiedTimestamp: mtime,
-                    matchScore: score
-                )
-            )
-        }
-
-        ranked.sort { lhs, rhs in
-            if lhs.matchScore != rhs.matchScore {
-                return lhs.matchScore > rhs.matchScore
+            let profile = file.profile
+            if intent != nil, profile?.sensitive == true, types.isEmpty, intent?.wantsPayment != true { continue }
+            if let profile, profile.category != "other" {
+                labels.append(config.category(for: profile.category).displayName)
             }
-            return lhs.modifiedTimestamp > rhs.modifiedTimestamp
+            if intent?.wantsPayment == true && (profile?.paymentProbability ?? 0) < 0.7 { continue }
+            let overlap = wanted.intersection(labels.map { $0.lowercased() }).count
+            let explicit = !keywords.isDisjoint(with: file.keywords.map { $0.lowercased() })
+            let inferred = types.contains { type in
+                file.name.replacingOccurrences(of: "_", with: " ")
+                    .range(of: type.matchRegex, options: [.regularExpression, .caseInsensitive]) != nil
+            }
+            let typeMatch = profile?.type.map(types.contains) == true
+            if types.isEmpty {
+                guard wanted.isEmpty || overlap > 0 else { continue }
+            } else if !typeMatch && !explicit && !inferred {
+                continue
+            }
+            let relevance = hints.intersection(terms(file.url.deletingPathExtension().lastPathComponent)).count
+            let content = profile?.overlap(queryTokens) ?? 0
+            let semantic = profile.flatMap { intent?.score($0) } ?? 0
+            let evidence = min(4, content) + min(3, relevance) + semantic
+            let score = Double(overlap * 4 + evidence) + (typeMatch ? 2 : 0) + (explicit ? 0.5 : 0)
+            matches.append(MatchedFile(path: file.id, name: file.name, tags: file.tags,
+                                       modifiedTimestamp: file.modified.timeIntervalSince1970, matchScore: score))
         }
-        return Array(ranked.prefix(limit))
+        matches.sort {
+            if $0.matchScore != $1.matchScore { return $0.matchScore > $1.matchScore }
+            if $0.modifiedTimestamp != $1.modifiedTimestamp { return $0.modifiedTimestamp > $1.modifiedTimestamp }
+            return $0.path < $1.path
+        }
+        return Array(matches.lazy.filter { FileManager.default.fileExists(atPath: $0.path) }.prefix(max(0, limit)))
     }
 
     // MARK: - Tier 0 Rules

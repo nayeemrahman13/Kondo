@@ -20,11 +20,13 @@ final class AppState {
     var statusMessage: String = "Ready"
     var lastPredictionSummary: String = "Ready for your next upload"
     var recentOperations: [OperationRecord] = []
+    let search = SearchController()
     let updateManager = UpdateManager()
 
+    let catalog: FileCatalog
     private let configStore: ConfigStore
     private let modelManager: ModelManager
-    private let engine: LlamaServerEngine
+    let engine: LlamaServerEngine
     private var ledger: Ledger?
     private var watcher: DownloadsWatcher?
     private var uploadMonitor: UploadPickerMonitor?
@@ -34,6 +36,8 @@ final class AppState {
         self.configStore = configStore
         let loaded = configStore.load()
         self.config = loaded
+        self.catalog = FileCatalog(root: loaded.watchDirectoryURL,
+            cacheDirectory: KondoPaths.appSupportDirectory.appendingPathComponent("DocumentIndex"), config: loaded)
         self.modelManager = ModelManager()
         self.engine = LlamaServerEngine()
         self.ledger = try? Ledger()
@@ -42,6 +46,7 @@ final class AppState {
     }
 
     func startServices() {
+        search.start()
         Task {
             isModelReady = await modelManager.isModelReady()
             await refreshOperations()
@@ -49,8 +54,9 @@ final class AppState {
 
         if uploadMonitor == nil {
             let monitor = UploadPickerMonitor(
+                catalog: catalog,
                 configProvider: { [weak self] in self?.config ?? KondoConfig() },
-                engineProvider: { [weak self] in self?.engine }
+                engineProvider: { [weak self] in self?.isModelReady == true ? self?.engine : nil }
             )
             monitor.onPrediction = { [weak self] pred in
                 if !pred.displayLabel.isEmpty {
@@ -68,6 +74,8 @@ final class AppState {
     }
 
     func shutdownServices() {
+        search.stop()
+        indexing?.cancel()
         statusPollTask?.cancel()
         statusPollTask = nil
         watcher?.stop()
@@ -218,7 +226,7 @@ final class AppState {
                 }
                 .prefix(limit)
 
-            let organizer = FileOrganizer(config: currentConfig)
+            let organizer = FileOrganizer(config: currentConfig, catalog: catalog)
             var processedCount = 0
             for fileURL in files {
                 if !FinderTags.readTagNames(at: fileURL).isEmpty {
@@ -243,6 +251,35 @@ final class AppState {
         }
     }
 
+    var indexing: Task<Void, Never>?
+    var indexStatus = ""
+
+    func indexExistingFiles() {
+        guard indexing == nil, isModelReady else { return }
+        indexStatus = "Checking files…"
+        indexing = Task {
+            defer { indexing = nil }
+            let supported = FileExtensionSets.images.union(["pdf", "txt", "md", "docx", "rtf", "epub"])
+            let files = await catalog.snapshot().filter {
+                $0.profile == nil && supported.contains($0.url.pathExtension.lowercased())
+            }
+            var completed = 0
+            var failures = 0
+            for file in files {
+                if Task.isCancelled { break }
+                indexStatus = "Indexing \(completed + failures + 1) of \(files.count)…"
+                do {
+                    try await catalog.indexFile(file, config: config, engine: engine)
+                    completed += 1
+                } catch {
+                    failures += 1
+                }
+            }
+            indexStatus = Task.isCancelled ? "Stopped after \(completed) files." :
+                files.isEmpty ? "Index is up to date." : "Indexed \(completed) files. \(failures) failed."
+        }
+    }
+
     // MARK: - Private Helpers
 
     private func restartWatcher() {
@@ -258,12 +295,13 @@ final class AppState {
         let newWatcher = DownloadsWatcher(
             watchDirectoryURL: watchURL,
             stabilizeSeconds: currentConfig.stabilizeSeconds,
-            gracePeriodSeconds: currentConfig.gracePeriodSeconds
-        ) { [weak self] fileURL in
+            gracePeriodSeconds: currentConfig.gracePeriodSeconds,
+            catalog: catalog
+        ) { [weak self, catalog] fileURL in
             if let ledgerRef, (try? await ledgerRef.isFileSeen(url: fileURL)) == true {
                 return
             }
-            let organizer = FileOrganizer(config: currentConfig)
+            let organizer = FileOrganizer(config: currentConfig, catalog: catalog)
             do {
                 let plan = try await organizer.plan(for: fileURL, in: watchURL, engine: engineRef)
                 _ = try await organizer.apply(plan: plan, ledger: ledgerRef)

@@ -126,10 +126,44 @@ struct SettingsView: View {
 
     private var general: some View {
         Form {
+            Section("File search") {
+                Toggle("Use ⌥Space to find files", isOn: Binding(
+                    get: { state.search.enabled }, set: { state.search.setEnabled($0) }
+                ))
+                if state.search.enabled && !state.search.registered {
+                    Text("Shortcut unavailable. Turn it off and on to retry, or open search here.")
+                        .foregroundStyle(.secondary)
+                }
+                Button("Find a File…") { state.search.toggle(state: state) }
+            }
             Section("Startup") {
                 StartupControls(state: state, onMenuBarVisibilityChanged: onMenuBarVisibilityChanged)
             }
             Section("File classification") { ModelControls(state: state) }
+            Section("Document index") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Kondo indexes new downloads on this Mac. Index existing documents and images without renaming, tagging, or moving them.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        if let task = state.indexing {
+                            ProgressView().controlSize(.small)
+                            Button("Stop") { task.cancel() }
+                        } else {
+                            Button("Index Existing Files") { state.indexExistingFiles() }
+                                .disabled(!state.isModelReady || !state.hasDownloadsAccess)
+                            Button("Clear Index") {
+                                Task {
+                                    await state.catalog.clearProfiles()
+                                    state.indexStatus = "Index cleared."
+                                }
+                            }
+                        }
+                    }
+                    if !state.indexStatus.isEmpty {
+                        Text(state.indexStatus).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+            }
             Section("Updates") {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
