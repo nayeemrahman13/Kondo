@@ -25,8 +25,13 @@ public struct DocumentIntent: Sendable, Equatable {
         let threshold = max(0.75, config.confidenceThreshold)
         let type = (document?.confidence ?? 0) >= threshold ? document?.choice.flatMap(DocumentType.init(rawValue:)) : nil
         let id = type?.parentCategoryId ?? ((category?.confidence ?? 0) >= threshold ? category?.choice : nil)
-        let paid = (response.answers["paid"]?.noul ?? 0) >= 0.85
+        let paymentConfidence = response.answers["paid"]?.noul ?? 0
+        let paid = paymentConfidence >= max(0.85, threshold)
         let valid = id.flatMap { $0 != "other" && config.categoryCriteria[$0] != nil ? $0 : nil }
+        // A payment request has a dedicated decision independent of the broad category threshold.
+        if paid, type == nil, valid == nil, category?.choice == "receipts", config.categoryCriteria["receipts"] != nil {
+            return DocumentIntent(category: "receipts", type: nil, wantsPayment: true, confidence: paymentConfidence)
+        }
         guard valid != nil || type != nil || paid else { return nil }
         return DocumentIntent(category: valid, type: type, wantsPayment: paid,
                               confidence: type != nil ? document?.confidence ?? 0 : category?.confidence ?? 0)

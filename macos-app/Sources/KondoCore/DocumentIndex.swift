@@ -76,7 +76,7 @@ struct DocumentIndex {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let criteria = (try? encoder.encode(config.categoryCriteria)) ?? Data()
-        let schema = "v1|\(ModelSpec.modelFile.fileName)|\(config.maxTextChars)|\(config.maxImageEdge)|\(config.confidenceThreshold)"
+        let schema = "v2-sorted|\(ModelSpec.modelFile.fileName)|\(config.maxTextChars)|\(config.maxImageEdge)|\(config.confidenceThreshold)"
         namespace = SHA256.hash(data: Data(schema.utf8) + criteria).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
