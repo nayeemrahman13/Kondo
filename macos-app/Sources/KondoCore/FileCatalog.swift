@@ -1,7 +1,11 @@
+import CryptoKit
+import OSLog
 import Foundation
 
 /// Metadata only. No document contents or upload context are persisted.
 public struct CatalogFile: Identifiable, Sendable, Equatable {
+    let revision: DocumentRevision
+    public internal(set) var profile: DocumentProfile?
     public let url: URL
     public let tags: [String]
     public let keywords: [String]
@@ -15,6 +19,8 @@ public struct CatalogFile: Identifiable, Sendable, Equatable {
                 .isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .contentModificationDateKey
               ]), values.isRegularFile == true, values.isSymbolicLink == false,
               values.isHidden != true else { return nil }
+        guard let revision = DocumentRevision(url) else { return nil }
+        self.revision = revision
         self.url = url
         modified = values.contentModificationDate ?? .distantPast
         tags = FinderTags.readTagNames(at: url)
@@ -29,7 +35,13 @@ public actor FileCatalog {
     private var entries: [String: CatalogFile] = [:]
     private var loaded = false
 
-    public init(root: URL) {
+    private static let logger = Logger(subsystem: "com.kondo.app", category: "DocumentIndex")
+    private var index: DocumentIndex
+    private var pending: [DocumentRevision: Task<SystemOneResponse, Error>] = [:]
+    private var pruneTask: Task<Void, Never>?
+
+    public init(root: URL, cacheDirectory: URL? = nil, config: KondoConfig = KondoConfig()) {
+        index = DocumentIndex(directory: cacheDirectory, config: config)
         originalRoot = root.standardizedFileURL
         if let path = realpath(root.path, nil) {
             defer { free(path) }
@@ -41,7 +53,11 @@ public actor FileCatalog {
 
     public func snapshot() -> [CatalogFile] {
         if !loaded { rebuild() }
-        return Array(entries.values)
+        return entries.values.map { entry in
+            var file = entry
+            file.profile = index.profiles[file.revision]
+            return file
+        }
     }
 
     public func rebuild() {
@@ -50,6 +66,8 @@ public actor FileCatalog {
         entries = Dictionary(uniqueKeysWithValues: result.files.map { ($0.id, $0) })
         folders = result.directories
         loaded = result.success
+        for file in result.files { index.restore(file.revision) }
+        schedulePrune()
     }
 
     static func scan(_ root: URL) -> (files: [CatalogFile], directories: Set<String>, success: Bool) {
@@ -95,6 +113,69 @@ public actor FileCatalog {
                 return
             }
             entries[url.path] = CatalogFile(url)
+            if let file = entries[url.path] { index.restore(file.revision) }
         }
+        schedulePrune()
+    }
+
+    private func schedulePrune() {
+        pruneTask?.cancel()
+        pruneTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            await self?.prune()
+        }
+    }
+
+    private func prune() {
+        guard loaded else { return }
+        index.prune(keeping: Set(entries.values.map(\.revision)))
+    }
+
+    public func clearProfiles() {
+        for task in pending.values { task.cancel() }
+        pending.removeAll()
+        index.prune(keeping: [])
+    }
+
+    public func indexFile(_ file: CatalogFile, config: KondoConfig, engine: any DecisionEngine) async throws {
+        guard entries[file.id]?.revision == file.revision,
+              index.profiles[file.revision] == nil, DocumentRevision(file.url) == file.revision,
+              file.url.deletingLastPathComponent().resolvingSymlinksInPath().pathComponents.starts(with: root.resolvingSymlinksInPath().pathComponents)
+        else { return }
+        try Task.checkCancellation()
+        let evidence = await Self.extract(file.url, config: config)
+        try Task.checkCancellation()
+        _ = try await classify(url: file.url, revision: file.revision, evidence: evidence, config: config, engine: engine)
+    }
+
+    private static func extract(_ url: URL, config: KondoConfig) async -> ExtractedEvidence {
+        FileExtractor.extract(from: url, maxTextChars: config.maxTextChars, maxImageEdge: config.maxImageEdge)
+    }
+
+    func classify(url: URL, revision: DocumentRevision, evidence: ExtractedEvidence,
+                  config: KondoConfig, engine: any DecisionEngine) async throws -> SystemOneResponse {
+        var digest = SHA256()
+        digest.update(data: Data(evidence.renderStateText().utf8))
+        if let image = evidence.imageDataURL { digest.update(data: Data(image.utf8)) }
+        let hash = Data(digest.finalize())
+        index.restore(revision)
+        if let saved = index.profiles[revision], saved.contentHash == hash { return saved.response }
+        if let task = pending[revision] { return try await task.value }
+        let task = Task {
+            let response = try await FileOrganizer.classify(evidence, config: config, engine: engine)
+            try Task.checkCancellation()
+            guard DocumentRevision(url) == revision else { throw CancellationError() }
+            guard response.answers["category"]?.choice != nil else { return response }
+            let profile = DocumentProfile(response: response, text: evidence.textPreview, config: config, contentHash: hash)
+            do { try index.store(profile, revision: revision) }
+            catch {
+                index.profiles[revision] = profile
+                Self.logger.error("Document index write failed. Using in-memory results.")
+            }
+            return response
+        }
+        pending[revision] = task
+        defer { pending[revision] = nil }
+        return try await task.value
     }
 }

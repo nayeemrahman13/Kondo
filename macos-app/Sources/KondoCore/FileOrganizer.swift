@@ -43,7 +43,10 @@ public struct OrganizationPlan: Codable, Equatable, Sendable {
 public struct FileOrganizer: Sendable {
     public let config: KondoConfig
 
-    public init(config: KondoConfig) {
+    private let catalog: FileCatalog?
+
+    public init(config: KondoConfig, catalog: FileCatalog? = nil) {
+        self.catalog = catalog
         self.config = config
     }
 
@@ -79,27 +82,20 @@ public struct FileOrganizer: Sendable {
             )
         }
 
+        let revision = DocumentRevision(standardizedFile)
         let evidence = FileExtractor.extract(
             from: standardizedFile,
             maxTextChars: config.maxTextChars,
             maxImageEdge: config.maxImageEdge
         )
 
-        let questions: [String: SystemOneQuestion] = [
-            "category": .choice(
-                instructions: "Choose the single best primary category for this downloaded file.",
-                criteria: config.categoryCriteria
-            ),
-            "is_sensitive": .noul(
-                instructions: "Does this file contain sensitive personal, financial, medical, tax, credential, or legal information?"
-            ),
-        ]
-        let images = evidence.imageDataURL.map { [$0] } ?? []
-        let response = try await engine.decide(
-            state: evidence.renderStateText(),
-            questions: questions,
-            images: images
-        )
+        let response: SystemOneResponse
+        if let catalog, let revision {
+            response = try await catalog.classify(url: standardizedFile, revision: revision, evidence: evidence,
+                                                  config: config, engine: engine)
+        } else {
+            response = try await Self.classify(evidence, config: config, engine: engine)
+        }
 
         let categoryAnswer = response.answers["category"]
         let rawChoice = categoryAnswer?.choice ?? "other"
@@ -178,6 +174,30 @@ public struct FileOrganizer: Sendable {
             confidence: primaryConfidence,
             source: "d1-2B",
             renamed: dest.lastPathComponent != standardizedFile.lastPathComponent
+        )
+    }
+
+    static func classify(_ evidence: ExtractedEvidence, config: KondoConfig,
+                         engine: any DecisionEngine) async throws -> SystemOneResponse {
+        let questions: [String: SystemOneQuestion] = [
+            "category": .choice(
+                instructions: "Choose the single best primary category for this downloaded file.",
+                criteria: config.categoryCriteria
+            ),
+            "is_sensitive": .noul(
+                instructions: "Does this file contain sensitive personal, financial, medical, tax, credential, or legal information?"
+            ),
+            "document_type": .choice(
+                instructions: "Identify the document itself from its content. Ignore types merely mentioned. Choose other if unclear.",
+                criteria: DocumentProfile.typeCriteria
+            ),
+            "paid": .noul(instructions: "Does this confirm a completed purchase payment, excluding refunds and unpaid invoices?"),
+        ]
+        let images = evidence.imageDataURL.map { [$0] } ?? []
+        return try await engine.decide(
+            state: evidence.renderStateText(),
+            questions: questions,
+            images: images
         )
     }
 
