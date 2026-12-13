@@ -73,7 +73,7 @@ final class AppState {
         startPermissionPolling()
     }
 
-    func shutdownServices() {
+    func stopServices() {
         search.stop()
         indexing?.cancel()
         statusPollTask?.cancel()
@@ -82,10 +82,6 @@ final class AppState {
         watcher = nil
         uploadMonitor?.stop()
         uploadMonitor = nil
-        let engineRef = engine
-        Task.detached {
-            await engineRef.shutdown()
-        }
     }
 
     func saveConfig() {

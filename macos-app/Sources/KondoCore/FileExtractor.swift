@@ -84,6 +84,8 @@ public enum FileExtractor {
         maxTextChars: Int = 3500,
         maxImageEdge: Int = 768
     ) -> ExtractedEvidence {
+        let maxTextChars = min(max(0, maxTextChars), 1_000_000)
+        let maxImageEdge = min(max(1, maxImageEdge), 4096)
         let standardized = url.standardizedFileURL
         let fileName = standardized.lastPathComponent
         let ext = standardized.pathExtension.lowercased()
@@ -258,7 +260,7 @@ public enum FileExtractor {
 
     private static func renderPDFPage(_ page: PDFPage, maxEdge: Int) -> CGImage? {
         let bounds = page.bounds(for: .mediaBox)
-        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { return nil }
         let scale = min(CGFloat(maxEdge) / max(bounds.width, bounds.height), 2.0)
         let width = max(1, Int((bounds.width * scale).rounded()))
         let height = max(1, Int((bounds.height * scale).rounded()))
@@ -362,8 +364,25 @@ public enum FileExtractor {
 
     // MARK: - Plist & Provisioning Profile
 
+    // A small preview must not require buffering an entire download or inflated archive.
+    private static func previewData(from handle: FileHandle) throws -> Data? {
+        let limit = 4 * 1024 * 1024
+        var data = Data()
+        while let chunk = try handle.read(upToCount: 65536), !chunk.isEmpty {
+            guard data.count + chunk.count <= limit else { return nil }
+            data.append(chunk)
+        }
+        return data
+    }
+
+    private static func previewData(at url: URL) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        return try? previewData(from: handle)
+    }
+
     private static func extractPropertyList(at url: URL, maxTextChars: Int) -> String {
-        guard let data = try? Data(contentsOf: url) else { return "" }
+        guard let data = previewData(at: url) else { return "" }
         if let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
             return truncate(summarizePlistObject(plist), maxChars: maxTextChars)
         }
@@ -371,7 +390,7 @@ public enum FileExtractor {
     }
 
     private static func extractProvisioningProfile(at url: URL, maxTextChars: Int) -> String {
-        guard let data = try? Data(contentsOf: url) else { return "" }
+        guard let data = previewData(at: url) else { return "" }
         guard let startRange = data.range(of: Data("<?xml".utf8)),
               let endRange = data.range(of: Data("</plist>".utf8), in: startRange.lowerBound..<data.endIndex) else {
             return "Apple Provisioning Profile (binary CMS payload)"
@@ -444,12 +463,16 @@ public enum FileExtractor {
         proc.arguments = arguments
         let outPipe = Pipe()
         proc.standardOutput = outPipe
-        proc.standardError = Pipe()
+        proc.standardError = FileHandle.nullDevice
+        proc.standardInput = FileHandle.nullDevice
         do {
             try proc.run()
-            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let reader = outPipe.fileHandleForReading
+            let data = try? previewData(from: reader)
+            try? reader.close()
+            if data == nil, proc.isRunning { proc.terminate() }
             proc.waitUntilExit()
-            guard proc.terminationStatus == 0 else { return nil }
+            guard let data, proc.terminationStatus == 0 else { return nil }
             return String(data: data, encoding: .utf8)
         } catch {
             return nil

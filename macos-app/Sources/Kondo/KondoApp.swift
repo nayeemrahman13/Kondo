@@ -31,8 +31,32 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         return true
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        state.shutdownServices()
+    private var quitting = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !quitting else { return .terminateLater }
+        quitting = true
+        state.stopServices()
+        // AppKit waits in a modal run loop. A quit invoked from a main-actor
+        // task can prevent the main dispatch queue from draining until we reply.
+        let timeout = Timer(timeInterval: 5, repeats: false) { [self] _ in
+            MainActor.assumeIsolated { self.finishQuit() }
+        }
+        RunLoop.main.add(timeout, forMode: .modalPanel)
+        Task.detached { [self, engine = state.engine] in
+            await engine.shutdown()
+            RunLoop.main.perform(inModes: [.modalPanel]) {
+                MainActor.assumeIsolated { self.finishQuit() }
+            }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
+        return .terminateLater
+    }
+
+    private func finishQuit() {
+        guard quitting else { return }
+        quitting = false
+        NSApp.reply(toApplicationShouldTerminate: true)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -63,6 +87,7 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         }
         let hosting = NSHostingController(rootView: rootView)
         let window = NSWindow(contentViewController: hosting)
+        window.isReleasedWhenClosed = false
         window.title = "Welcome to Kondo"
         window.styleMask = [.titled, .closable]
         window.center()
@@ -87,6 +112,7 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         }
         let hosting = NSHostingController(rootView: rootView)
         let window = NSWindow(contentViewController: hosting)
+        window.isReleasedWhenClosed = false
         window.title = "Kondo Settings"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.center()
@@ -151,6 +177,6 @@ struct KondoMain {
         let app = NSApplication.shared
         let delegate = KondoAppDelegate()
         app.delegate = delegate
-        app.run()
+        withExtendedLifetime(delegate) { app.run() }
     }
 }

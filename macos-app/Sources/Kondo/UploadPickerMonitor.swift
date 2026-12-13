@@ -97,13 +97,17 @@ private func axFrame(_ element: AXUIElement) -> CGRect? {
     var sizeVal: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posVal) == .success,
           AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeVal) == .success,
-          let posVal, let sizeVal else { return nil }
+          let posVal, let sizeVal,
+          CFGetTypeID(posVal) == AXValueGetTypeID(),
+          CFGetTypeID(sizeVal) == AXValueGetTypeID() else { return nil }
     var pt = CGPoint.zero
     var sz = CGSize.zero
     guard AXValueGetValue(unsafeDowncast(posVal, to: AXValue.self), .cgPoint, &pt),
           AXValueGetValue(unsafeDowncast(sizeVal, to: AXValue.self), .cgSize, &sz) else {
         return nil
     }
+    guard pt.x.isFinite, pt.y.isFinite, sz.width.isFinite, sz.height.isFinite,
+          sz.width >= 0, sz.height >= 0 else { return nil }
     return CGRect(origin: pt, size: sz)
 }
 
