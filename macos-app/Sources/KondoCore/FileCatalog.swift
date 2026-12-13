@@ -29,8 +29,10 @@ public struct CatalogFile: Identifiable, Sendable, Equatable {
 }
 
 public actor FileCatalog {
-    private let root: URL
-    private let originalRoot: URL
+    private var roots: [URL]
+    private var originalRoots: [URL]
+    private let cacheDirectory: URL?
+    private var generation = UUID()
     private var folders = Set<String>()
     private var entries: [String: CatalogFile] = [:]
     private var loaded = false
@@ -40,15 +42,32 @@ public actor FileCatalog {
     private var pending: [DocumentRevision: Task<SystemOneResponse, Error>] = [:]
     private var pruneTask: Task<Void, Never>?
 
-    public init(root: URL, cacheDirectory: URL? = nil, config: KondoConfig = KondoConfig()) {
+    public init(root: URL, additionalRoots: [URL] = [], cacheDirectory: URL? = nil, config: KondoConfig = KondoConfig()) {
         index = DocumentIndex(directory: cacheDirectory, config: config)
-        originalRoot = root.standardizedFileURL
-        if let path = realpath(root.path, nil) {
-            defer { free(path) }
-            self.root = URL(fileURLWithPath: String(cString: path), isDirectory: true)
-        } else {
-            self.root = originalRoot
-        }
+        self.cacheDirectory = cacheDirectory
+        originalRoots = ([root] + additionalRoots).map(\.standardizedFileURL)
+        roots = originalRoots.map(Self.canonical)
+    }
+
+    /// `resolvingSymlinksInPath` strips `/private`, while FSEvents and enumerators report it.
+    static func canonical(_ url: URL) -> URL {
+        guard let path = realpath(url.path, nil) else { return url.standardizedFileURL }
+        defer { free(path) }
+        return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+    }
+
+    static func hasNoSymlinks(_ url: URL) -> Bool {
+        canonical(url).path == url.absoluteURL.path
+    }
+
+    public func configure(roots: [URL], config: KondoConfig) {
+        generation = UUID()
+        for task in pending.values { task.cancel() }
+        pending.removeAll()
+        originalRoots = roots.map(\.standardizedFileURL)
+        self.roots = originalRoots.map(Self.canonical)
+        index = DocumentIndex(directory: cacheDirectory, config: config)
+        rebuild()
     }
 
     public func snapshot() -> [CatalogFile] {
@@ -62,11 +81,16 @@ public actor FileCatalog {
 
     public func rebuild() {
         folders.removeAll()
-        let result = Self.scan(root)
-        entries = Dictionary(result.files.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-        folders = result.directories
-        loaded = result.success
-        for file in result.files { index.restore(file.revision) }
+        entries.removeAll()
+        for root in Set(roots) {
+            let result = Self.scan(root)
+            for file in result.files {
+                entries[file.id] = file
+                index.restore(file.revision)
+            }
+            folders.formUnion(result.directories)
+        }
+        loaded = true
         schedulePrune()
     }
 
@@ -92,10 +116,16 @@ public actor FileCatalog {
         guard loaded, !rescan else { rebuild(); return }
         for path in Set(paths) {
             var url = URL(fileURLWithPath: path)
-            if originalRoot != root, url.path.hasPrefix(originalRoot.path + "/") {
-                url = root.appendingPathComponent(String(url.path.dropFirst(originalRoot.path.count + 1)))
+            for (original, root) in zip(originalRoots, roots) where original != root {
+                if url.path.hasPrefix(original.path + "/") {
+                    url = root.appendingPathComponent(String(url.path.dropFirst(original.path.count + 1)))
+                    break
+                }
             }
-            guard url.path.hasPrefix(root.path + "/") else { continue }
+            if roots.contains(url) { rebuild(); return }
+            guard let root = roots.filter({ url.path.hasPrefix($0.path + "/") })
+                .min(by: { url.pathComponents.count - $0.pathComponents.count < url.pathComponents.count - $1.pathComponents.count })
+            else { continue }
             let parts = url.pathComponents.dropFirst(root.pathComponents.count)
             guard parts.count <= 2, !parts.contains(".."), !parts.contains(where: { $0.hasPrefix(".") }) else { continue }
             let parent = url.deletingLastPathComponent()
@@ -132,6 +162,7 @@ public actor FileCatalog {
     }
 
     public func clearProfiles() {
+        generation = UUID()
         for task in pending.values { task.cancel() }
         pending.removeAll()
         index.prune(keeping: [])
@@ -140,7 +171,9 @@ public actor FileCatalog {
     public func indexFile(_ file: CatalogFile, config: KondoConfig, engine: any DecisionEngine) async throws {
         guard entries[file.id]?.revision == file.revision,
               index.profiles[file.revision] == nil, DocumentRevision(file.url) == file.revision,
-              file.url.deletingLastPathComponent().resolvingSymlinksInPath().pathComponents.starts(with: root.resolvingSymlinksInPath().pathComponents)
+              roots.contains(where: {
+                  Self.canonical(file.url.deletingLastPathComponent()).pathComponents.starts(with: $0.pathComponents)
+              })
         else { return }
         try Task.checkCancellation()
         let evidence = await Self.extract(file.url, config: config)
@@ -161,10 +194,11 @@ public actor FileCatalog {
         index.restore(revision)
         if let saved = index.profiles[revision], saved.contentHash == hash { return saved.response }
         if let task = pending[revision] { return try await task.value }
+        let currentGeneration = generation
         let task = Task {
             let response = try await FileOrganizer.classify(evidence, config: config, engine: engine)
             try Task.checkCancellation()
-            guard DocumentRevision(url) == revision else { throw CancellationError() }
+            guard generation == currentGeneration, DocumentRevision(url) == revision else { throw CancellationError() }
             guard response.answers["category"]?.choice != nil else { return response }
             let profile = DocumentProfile(response: response, text: evidence.textPreview, config: config, contentHash: hash)
             do { try index.store(profile, revision: revision) }
@@ -175,7 +209,7 @@ public actor FileCatalog {
             return response
         }
         pending[revision] = task
-        defer { pending[revision] = nil }
+        defer { if generation == currentGeneration { pending[revision] = nil } }
         return try await task.value
     }
 }

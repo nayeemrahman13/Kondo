@@ -31,12 +31,42 @@ final class AppState {
     private var watcher: DownloadsWatcher?
     private var uploadMonitor: UploadPickerMonitor?
     private var statusPollTask: Task<Void, Never>?
+    private var watcherRestart: Task<Void, Never>?
+    private var lifecycleTimer: Task<Void, Never>?
+    var lifecycleTask: Task<Void, Never>?
+    var lifecycleProposals: [LifecycleProposal] = []
+    var lifecycleSelection = Set<String>()
+    var lifecycleStatus = ""
+    private var lifecycleReviewed = Set<String>()
+    private var lifecycleGeneration = UUID()
+    var isArchiving = false
+    var unavailableCapturePaths: [String] = []
+
+    static func count(_ n: Int, _ noun: String) -> String {
+        "\(n) \(noun)\(n == 1 ? "" : "s")"
+    }
+
+    func undoArchiveBatch(source: String) {
+        guard let ledger, let id = UUID(uuidString: String(source.dropFirst("lifecycle:".count))) else { return }
+        Task {
+            do {
+                let undone = try await ledger.undoArchiveBatch(id: id)
+                await catalog.update(paths: undone.flatMap { [$0.sourcePath, $0.destPath] }, rescan: false)
+                statusMessage = "Restored \(Self.count(undone.count, "archived file"))"
+            } catch {
+                statusMessage = "Batch undo stopped: \(error.localizedDescription)"
+                await catalog.rebuild()
+            }
+            await refreshOperations()
+        }
+    }
 
     init(configStore: ConfigStore = ConfigStore()) {
         self.configStore = configStore
         let loaded = configStore.load()
         self.config = loaded
         self.catalog = FileCatalog(root: loaded.watchDirectoryURL,
+            additionalRoots: loaded.captureDirectoryURLs.filter { $0 != loaded.watchDirectoryURL },
             cacheDirectory: KondoPaths.appSupportDirectory.appendingPathComponent("DocumentIndex"), config: loaded)
         self.modelManager = ModelManager()
         self.engine = LlamaServerEngine()
@@ -76,6 +106,9 @@ final class AppState {
     func stopServices() {
         search.stop()
         indexing?.cancel()
+        watcherRestart?.cancel()
+        lifecycleTimer?.cancel()
+        lifecycleTask?.cancel()
         statusPollTask?.cancel()
         statusPollTask = nil
         watcher?.stop()
@@ -91,6 +124,11 @@ final class AppState {
             Self.logger.error("Failed to save config: \(error.localizedDescription)")
         }
         hasDownloadsAccess = Self.checkDownloadsAccess(url: config.watchDirectoryURL)
+        lifecycleGeneration = UUID()
+        lifecycleTask?.cancel()
+        lifecycleProposals = []
+        lifecycleSelection = []
+        lifecycleReviewed = []
         restartWatcher()
     }
 
@@ -168,6 +206,7 @@ final class AppState {
                     statusMessage = "Nothing to undo"
                 }
                 await refreshOperations()
+                await catalog.update(paths: undone.flatMap { [$0.sourcePath, $0.destPath] }, rescan: false)
             } catch {
                 statusMessage = "Undo failed: \(error.localizedDescription)"
             }
@@ -180,6 +219,7 @@ final class AppState {
             do {
                 if let undone = try await ledger.undoOperation(id: id) {
                     statusMessage = "Undid \(URL(fileURLWithPath: undone.sourcePath).lastPathComponent)"
+                    await catalog.update(paths: [undone.sourcePath, undone.destPath], rescan: false)
                 }
                 await refreshOperations()
             } catch {
@@ -278,9 +318,83 @@ final class AppState {
 
     // MARK: - Private Helpers
 
+    func reviewLifecycle() {
+        guard lifecycleTask == nil, !isArchiving, isModelReady, config.workspaceSettings.lifecycleEnabled else { return }
+        let currentGeneration = lifecycleGeneration
+        let currentConfig = config
+        lifecycleStatus = "Checking up to 20 files…"
+        lifecycleTask = Task {
+            defer { lifecycleTask = nil }
+            do {
+                await catalog.rebuild()
+                let files = await catalog.snapshot()
+                let eligible = files.filter {
+                    Date().timeIntervalSince($0.modified) >= 86400 && !lifecycleReviewed.contains($0.id)
+                }
+                if eligible.isEmpty { lifecycleReviewed = [] }
+                let excluded = lifecycleReviewed.union(lifecycleProposals.map { $0.url.path })
+                let candidates = LifecycleReview.candidates(files: files, excluding: excluded)
+                let proposals = try await LifecycleReview.propose(files: files, config: currentConfig,
+                    engine: engine, excluding: excluded)
+                try Task.checkCancellation()
+                guard currentGeneration == lifecycleGeneration else { return }
+                lifecycleReviewed.formUnion(candidates.map(\.id))
+                lifecycleProposals += proposals
+                lifecycleStatus = proposals.isEmpty ? "No new archive suggestions. Nothing was changed." :
+                    "\(Self.count(lifecycleProposals.count, "suggestion")) ready for review. Nothing was changed."
+            } catch is CancellationError {
+                lifecycleStatus = "Review stopped. Nothing was changed."
+            } catch {
+                lifecycleStatus = "Review failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func archiveSelectedProposals() {
+        guard !isArchiving, lifecycleTask == nil, let ledger else { return }
+        let selected = lifecycleProposals.filter { lifecycleSelection.contains($0.id) }
+        guard !selected.isEmpty else { return }
+        isArchiving = true
+        Task {
+            defer { isArchiving = false }
+            let batchID = UUID()
+            var completed = 0
+            var failures = 0
+            for proposal in selected {
+                do {
+                    let op = try await ledger.archive(proposal, batchID: batchID)
+                    completed += 1
+                    lifecycleProposals.removeAll { $0.id == proposal.id }
+                    lifecycleSelection.remove(proposal.id)
+                    await catalog.update(paths: [op.sourcePath, op.destPath], rescan: false)
+                } catch {
+                    failures += 1
+                }
+            }
+            lifecycleStatus = "Archived \(Self.count(completed, "file")). \(failures) skipped or failed. Undo in Activity."
+            await refreshOperations()
+        }
+    }
+
+    private func startLifecycleTimer() {
+        lifecycleTimer?.cancel()
+        guard config.workspaceSettings.lifecycleEnabled else { return }
+        lifecycleTimer = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(60))
+                while !Task.isCancelled {
+                    self?.reviewLifecycle()
+                    try await Task.sleep(for: .seconds(86400))
+                }
+            } catch {}
+        }
+    }
+
     private func restartWatcher() {
+        watcherRestart?.cancel()
         watcher?.stop()
         watcher = nil
+        startLifecycleTimer()
         guard config.onboardingCompleted else { return }
 
         let watchURL = config.watchDirectoryURL
@@ -288,12 +402,28 @@ final class AppState {
         let engineRef = engine
         let ledgerRef = ledger
 
+        watcherRestart = Task { [self] in
+        await catalog.configure(roots: currentConfig.captureDirectoryURLs, config: currentConfig)
+        guard !Task.isCancelled else { return }
+        unavailableCapturePaths = currentConfig.captureDirectoryURLs.filter {
+            (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) == nil
+        }.map(\.path)
         let newWatcher = DownloadsWatcher(
             watchDirectoryURL: watchURL,
+            additionalDirectories: currentConfig.captureDirectoryURLs.filter { $0 != watchURL },
             stabilizeSeconds: currentConfig.stabilizeSeconds,
             gracePeriodSeconds: currentConfig.gracePeriodSeconds,
             catalog: catalog
         ) { [weak self, catalog] fileURL in
+            await catalog.update(paths: [fileURL.path], rescan: false)
+            guard fileURL.deletingLastPathComponent().resolvingSymlinksInPath() == watchURL.resolvingSymlinksInPath() else {
+                guard let file = await catalog.snapshot().first(where: {
+                    $0.url.resolvingSymlinksInPath() == fileURL.resolvingSymlinksInPath()
+                }) else { return }
+                do { try await catalog.indexFile(file, config: currentConfig, engine: engineRef) }
+                catch { Self.logger.error("Capture indexing failed: \(error.localizedDescription)") }
+                return
+            }
             if let ledgerRef, (try? await ledgerRef.isFileSeen(url: fileURL)) == true {
                 return
             }
@@ -311,6 +441,7 @@ final class AppState {
         }
         newWatcher.start()
         watcher = newWatcher
+        }
     }
 
     private func startPermissionPolling() {

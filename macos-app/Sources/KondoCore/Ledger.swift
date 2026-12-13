@@ -61,6 +61,43 @@ public enum LedgerError: Error, LocalizedError, Sendable {
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 public actor Ledger {
+    /// Archive and journal without suspending between validation, move, and record.
+    public func archive(_ proposal: LifecycleProposal, batchID: UUID) throws -> OperationRecord {
+        guard DocumentRevision(proposal.url) == proposal.revision,
+              FileCatalog.hasNoSymlinks(proposal.url.deletingLastPathComponent()) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        if let replacement = proposal.replacementURL {
+            guard DocumentRevision(replacement) == proposal.replacementRevision else {
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+        let fm = FileManager.default
+        let directory = proposal.url.deletingLastPathComponent()
+            .appendingPathComponent(".Kondo Archive", isDirectory: true)
+            .appendingPathComponent(batchID.uuidString, isDirectory: true)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard FileCatalog.hasNoSymlinks(directory) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        let destination = directory.appendingPathComponent(proposal.url.lastPathComponent)
+        let previousTags = FinderTags.readRawEntries(at: proposal.url)
+        let decision = try JSONSerialization.data(withJSONObject: [
+            "batch_id": batchID.uuidString, "reason": proposal.reason.rawValue,
+            "usefulness": proposal.usefulness, "archive_revision": proposal.revision.key,
+        ], options: [.sortedKeys])
+        try fm.moveItem(at: proposal.url, to: destination)
+        do {
+            return try recordOperation(sourcePath: proposal.url.path, destPath: destination.path,
+                mode: "archive", categoryId: "archives", appliedTags: [], previousRawTags: previousTags,
+                confidence: proposal.confidence, source: "lifecycle:\(batchID.uuidString)",
+                decisionJSON: String(decoding: decision, as: UTF8.self))
+        } catch {
+            try fm.moveItem(at: destination, to: proposal.url)
+            throw error
+        }
+    }
+
     public let databaseURL: URL
     private nonisolated(unsafe) var db: OpaquePointer?
 
@@ -312,18 +349,31 @@ public actor Ledger {
         )
     }
 
-    public func listOperations(limit: Int = 50, includeUndone: Bool = true) throws -> [OperationRecord] {
+    public func listOperations(limit: Int = 50, includeUndone: Bool = true,
+                               source: String? = nil, operationID: Int64? = nil) throws -> [OperationRecord] {
         let db = try requireDB()
-        let sql = includeUndone
-            ? "SELECT id, created_at, source_path, dest_path, mode, category_id, applied_tags_json, previous_raw_tags_json, confidence, source, status, decision_json FROM operations ORDER BY id DESC LIMIT ?"
-            : "SELECT id, created_at, source_path, dest_path, mode, category_id, applied_tags_json, previous_raw_tags_json, confidence, source, status, decision_json FROM operations WHERE status = 'applied' ORDER BY id DESC LIMIT ?"
+        let sql = """
+        SELECT id, created_at, source_path, dest_path, mode, category_id, applied_tags_json,
+               previous_raw_tags_json, confidence, source, status, decision_json
+        FROM operations WHERE (? OR status = 'applied') AND (? IS NULL OR source = ?)
+            AND (? IS NULL OR id = ?) ORDER BY id DESC LIMIT ?
+        """
 
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw LedgerError.sqlFailed(String(cString: sqlite3_errmsg(db)))
         }
-        sqlite3_bind_int(stmt, 1, Int32(limit))
+        sqlite3_bind_int(stmt, 1, includeUndone ? 1 : 0)
+        if let source {
+            sqlite3_bind_text(stmt, 2, source, -1, sqliteTransient)
+            sqlite3_bind_text(stmt, 3, source, -1, sqliteTransient)
+        }
+        if let operationID {
+            sqlite3_bind_int64(stmt, 4, operationID)
+            sqlite3_bind_int64(stmt, 5, operationID)
+        }
+        sqlite3_bind_int(stmt, 6, Int32(clamping: limit))
 
         var rows: [OperationRecord] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
@@ -353,6 +403,7 @@ public actor Ledger {
         let fm = FileManager.default
 
         for op in applied {
+            try validateArchiveUndo(op)
             let destURL = URL(fileURLWithPath: op.destPath)
             let sourceURL = URL(fileURLWithPath: op.sourcePath)
             var currentURL = destURL
@@ -367,7 +418,8 @@ public actor Ledger {
             }
 
             if fm.fileExists(atPath: currentURL.path) {
-                try FinderTags.restoreRawEntries(op.previousRawTags, to: currentURL)
+                if op.mode != "archive" { try FinderTags.restoreRawEntries(op.previousRawTags, to: currentURL) }
+                if op.mode == "archive" { try recordSeen(url: currentURL) }
             }
 
             try markOperationStatus(id: op.id, status: "undone")
@@ -392,8 +444,9 @@ public actor Ledger {
     }
 
     public func undoOperation(id: Int64) throws -> OperationRecord? {
-        let all = try listOperations(limit: 500, includeUndone: false)
+        let all = try listOperations(limit: 1, includeUndone: false, operationID: id)
         guard let op = all.first(where: { $0.id == id }) else { return nil }
+        try validateArchiveUndo(op)
         let fm = FileManager.default
         let destURL = URL(fileURLWithPath: op.destPath)
         let sourceURL = URL(fileURLWithPath: op.sourcePath)
@@ -408,10 +461,37 @@ public actor Ledger {
             currentURL = sourceURL
         }
         if fm.fileExists(atPath: currentURL.path) {
-            try FinderTags.restoreRawEntries(op.previousRawTags, to: currentURL)
+            if op.mode != "archive" { try FinderTags.restoreRawEntries(op.previousRawTags, to: currentURL) }
+            if op.mode == "archive" { try recordSeen(url: currentURL) }
         }
         try markOperationStatus(id: op.id, status: "undone")
         return op
+    }
+
+    public func undoArchiveBatch(id: UUID) throws -> [OperationRecord] {
+        let operations = try listOperations(limit: Int(Int32.max), includeUndone: false,
+                                            source: "lifecycle:\(id.uuidString)")
+        for operation in operations {
+            try validateArchiveUndo(operation)
+            if FileManager.default.fileExists(atPath: operation.sourcePath) {
+                throw LedgerError.undoSourceConflict(operation.sourcePath)
+            }
+        }
+        return try operations.compactMap { try undoOperation(id: $0.id) }
+    }
+
+    private func validateArchiveUndo(_ operation: OperationRecord) throws {
+        guard operation.mode == "archive" else { return }
+        let destination = URL(fileURLWithPath: operation.destPath)
+        let original = URL(fileURLWithPath: operation.sourcePath)
+        guard let data = operation.decisionJSON.data(using: .utf8),
+              let decision = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let revision = decision["archive_revision"] as? String,
+              DocumentRevision(destination)?.key == revision,
+              FileCatalog.hasNoSymlinks(destination),
+              FileCatalog.hasNoSymlinks(original.deletingLastPathComponent()) else {
+            throw CocoaError(.fileReadUnknown)
+        }
     }
 
     private func markOperationStatus(id: Int64, status: String) throws {

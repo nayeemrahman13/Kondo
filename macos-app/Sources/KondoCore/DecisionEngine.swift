@@ -4,14 +4,13 @@ import OSLog
 public enum SystemOneQuestion: Encodable, Sendable {
     case choice(instructions: String, criteria: [String: String])
     case noul(instructions: String)
-    case score(instructions: String, min: Double, max: Double)
+    /// Ordered levels, lowest first. d1 accepts 2 to 10 levels.
+    case score(instructions: String, levels: [String])
 
     private enum CodingKeys: String, CodingKey {
         case type
         case instructions
         case criteria
-        case min
-        case max
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -24,11 +23,10 @@ public enum SystemOneQuestion: Encodable, Sendable {
         case .noul(let instructions):
             try container.encode("noul", forKey: .type)
             try container.encode(instructions, forKey: .instructions)
-        case .score(let instructions, let minVal, let maxVal):
+        case .score(let instructions, let levels):
             try container.encode("score", forKey: .type)
             try container.encode(instructions, forKey: .instructions)
-            try container.encode(minVal, forKey: .min)
-            try container.encode(maxVal, forKey: .max)
+            try container.encode(levels, forKey: .criteria)
         }
     }
 }
@@ -79,6 +77,24 @@ public struct SystemOneAnswer: Codable, Sendable, Equatable {
         if let confidence { return confidence }
         if let noul { return noul }
         return 0.0
+    }
+
+    /// Probability-weighted level on a 0...1 scale for a `.score` question with `levelCount` levels.
+    public func normalizedScore(levelCount: Int) -> Double? {
+        guard levelCount >= 2 else { return nil }
+        let top = Double(levelCount - 1)
+        if let probabilities, !probabilities.isEmpty {
+            var total = 0.0, weighted = 0.0
+            for (key, p) in probabilities {
+                guard let level = Int(key), (0..<levelCount).contains(level), p.isFinite, p >= 0 else { return nil }
+                total += p
+                weighted += p * Double(level)
+            }
+            guard total > 0 else { return nil }
+            return weighted / total / top
+        }
+        guard let score, score.isFinite, (0...top).contains(score) else { return nil }
+        return score / top
     }
 }
 

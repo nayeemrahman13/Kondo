@@ -226,7 +226,39 @@ public enum FileExtensionSets {
     ]
 }
 
+public struct WorkspaceSettings: Codable, Equatable, Sendable {
+    public var includeDesktop = true
+    public var includeAirDropDownloads = true
+    public var workingFolderPaths: [String] = []
+    public var lifecycleEnabled = false
+
+    public init() {}
+}
+
 public struct KondoConfig: Codable, Equatable, Sendable {
+    public var workspace: WorkspaceSettings?
+    public var workspaceSettings: WorkspaceSettings {
+        get { workspace ?? WorkspaceSettings() }
+        set { workspace = newValue }
+    }
+
+    public var captureDirectoryURLs: [URL] {
+        var urls = [watchDirectoryURL]
+        if workspaceSettings.includeDesktop {
+            urls.append(URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop", isDirectory: true))
+        }
+        if workspaceSettings.includeAirDropDownloads {
+            urls.append(URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads", isDirectory: true))
+        }
+        urls += workspaceSettings.workingFolderPaths.map {
+            URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        var seen = Set<String>()
+        return urls.map(\.standardizedFileURL).filter {
+            seen.insert($0.resolvingSymlinksInPath().path).inserted
+        }
+    }
+
     public var watchDirectoryPath: String
     public var mode: OrganizationMode
     public var confidenceThreshold: Double
