@@ -13,7 +13,9 @@ struct SearchPalette: View {
                 TextField("Search \(model.root.lastPathComponent)", text: $model.query)
                     .textFieldStyle(.plain)
                     .focused($focused)
-                if model.loading { ProgressView().controlSize(.small) }
+                if model.loading || model.refining {
+                    ProgressView().controlSize(.small).accessibilityLabel("Finding files")
+                }
                 if !model.query.isEmpty {
                     Button("Clear search", systemImage: "xmark.circle.fill") {
                         model.query = ""
@@ -32,9 +34,9 @@ struct SearchPalette: View {
                 FilePreview(url: file.url).id(file.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.results.isEmpty {
-                ContentUnavailableView(model.loading ? "Searching…" : "No files found",
+                ContentUnavailableView(model.loading || model.refining ? "Searching…" : "No files found",
                     systemImage: "doc.text.magnifyingglass",
-                    description: Text(model.loading ? model.root.lastPathComponent : "Try a filename, Finder tag, or “PDFs last month”."))
+                    description: Text(model.loading || model.refining ? model.root.lastPathComponent : "Try a filename, Finder tag, or “PDFs last month”."))
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -89,7 +91,10 @@ struct SearchPalette: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.name).font(.body.weight(.medium)).truncationMode(.middle)
-                Text(([file.url.deletingLastPathComponent().lastPathComponent] + file.tags).joined(separator: " · "))
+                let folder = file.url.deletingLastPathComponent().lastPathComponent
+                let type = file.profile?.type?.displayName
+                let details = [folder] + [type].compactMap { $0 } + file.tags.filter { $0 != type }
+                Text(details.joined(separator: " · "))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
@@ -101,7 +106,7 @@ struct SearchPalette: View {
         .background(selected ? Color.accentColor.opacity(0.17) : .clear, in: RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { model.selection = file.id; model.open(reveal: false) }
-        .onTapGesture { model.selection = file.id; focused = true }
+        .onTapGesture { model.selection = file.id; model.navigating = true; focused = true }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { model.selection = file.id; model.open(reveal: false) }

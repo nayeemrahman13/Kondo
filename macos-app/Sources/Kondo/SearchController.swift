@@ -51,7 +51,7 @@ final class SearchController: NSObject, NSWindowDelegate {
 
     func toggle(state: AppState) {
         if panel != nil { dismiss(); return }
-        let model = SearchModel(catalog: state.catalog, root: state.config.watchDirectoryURL)
+        let model = SearchModel(catalog: state.catalog, config: state.config, engine: state.isModelReady ? state.engine : nil)
         model.dismiss = { [weak self] in self?.dismiss() }
         let window = SearchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
@@ -104,7 +104,13 @@ final class SearchController: NSObject, NSWindowDelegate {
 @Observable
 final class SearchModel: NSObject {
     let catalog: FileCatalog
-    let root: URL
+    let config: KondoConfig
+    let engine: (any DecisionEngine)?
+    var root: URL { config.watchDirectoryURL }
+    private var semanticWork: Task<Void, Never>?
+    private var intent: DocumentIntent?
+    private var spotlightHits = Set<String>()
+    var refining = false
     var query = "" { didSet { refresh() } }
     var results: [CatalogFile] = []
     var selection: String?
@@ -118,9 +124,10 @@ final class SearchModel: NSObject {
     private var metadata: NSMetadataQuery?
     private var generation = 0
 
-    init(catalog: FileCatalog, root: URL) {
+    init(catalog: FileCatalog, config: KondoConfig, engine: (any DecisionEngine)?) {
         self.catalog = catalog
-        self.root = root
+        self.config = config
+        self.engine = engine
     }
 
     var selected: CatalogFile? { results.first { $0.id == selection } }
@@ -129,6 +136,10 @@ final class SearchModel: NSObject {
         generation += 1
         work?.cancel()
         spotlightWork?.cancel()
+        semanticWork?.cancel()
+        intent = nil
+        spotlightHits.removeAll()
+        refining = false
         metadata?.stop()
         NotificationCenter.default.removeObserver(self)
         metadata = nil
@@ -142,11 +153,23 @@ final class SearchModel: NSObject {
         selection = nil
         loading = true
         let request = FileSearch(query)
-        rank(request, hits: [])
+        rank(request)
         guard !request.terms.isEmpty, request.terms.count <= 12 else { return }
         spotlightWork = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(130)) } catch { return }
             self?.searchContent(request)
+        }
+        guard let engine, request.terms.count >= 2 else { return }
+        semanticWork = Task { [weak self, catalog, config, generation, query] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            guard await catalog.snapshot().contains(where: { $0.profile != nil }),
+                  !Task.isCancelled, self?.generation == generation else { return }
+            self?.refining = true
+            let suggestion = await DocumentIntent.interpret(query, config: config, engine: engine)
+            guard !Task.isCancelled, let self, self.generation == generation else { return }
+            self.refining = false
+            self.intent = suggestion
+            if suggestion != nil { self.rank(request) }
         }
     }
 
@@ -174,19 +197,25 @@ final class SearchModel: NSObject {
         metadata.stop()
         let paths = Set(metadata.results.compactMap { ($0 as? NSMetadataItem)?.value(forAttribute: NSMetadataItemPathKey) as? String })
         self.metadata = nil
-        rank(FileSearch(query), hits: paths)
+        spotlightHits = paths
+        rank(FileSearch(query))
     }
 
-    private func rank(_ request: FileSearch, hits: Set<String>) {
+    private func rank(_ request: FileSearch) {
         work?.cancel()
-        work = Task { [weak self, catalog, generation] in
+        work = Task { [weak self, catalog, generation, intent, spotlightHits] in
             let files = await catalog.snapshot()
             guard !Task.isCancelled else { return }
-            let worker = Task.detached(priority: .userInitiated) { request.results(in: files, contentHits: hits) }
+            let worker = Task.detached(priority: .userInitiated) { request.results(in: files, contentHits: spotlightHits, intent: intent) }
             let matches = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard !Task.isCancelled, let self, self.generation == generation else { return }
-            self.results = matches
-            if self.selected == nil { self.selection = matches.first?.id }
+            if (self.navigating || self.previewing), let selected = self.selected,
+               !matches.contains(where: { $0.id == selected.id }), files.contains(where: { $0.id == selected.id }) {
+                self.results = [selected] + matches.prefix(39)
+            } else {
+                self.results = matches
+            }
+            if self.selected == nil { self.selection = self.results.first?.id }
             self.loading = self.metadata != nil && matches.isEmpty
         }
     }

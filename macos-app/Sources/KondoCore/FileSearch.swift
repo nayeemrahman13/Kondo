@@ -45,7 +45,8 @@ public struct FileSearch: Sendable {
         extensions = types
     }
 
-    public func results(in files: [CatalogFile], contentHits: Set<String> = [], limit: Int = 40) -> [CatalogFile] {
+    public func results(in files: [CatalogFile], contentHits: Set<String> = [], intent: DocumentIntent? = nil, limit: Int = 40) -> [CatalogFile] {
+        let tokens = terms.map(DocumentProfile.tokens)
         var ranked: [(file: CatalogFile, score: Int)] = []
         for file in files {
             if Task.isCancelled { return [] }
@@ -54,13 +55,29 @@ public struct FileSearch: Sendable {
             var score = 0
             if !terms.isEmpty {
                 let name = Self.normalize(file.name)
-                let labels = Self.normalize((file.tags + file.keywords + [file.url.deletingLastPathComponent().lastPathComponent]).joined(separator: " "))
-                let matched = terms.allSatisfy { name.contains($0) || labels.contains($0) }
-                guard matched || contentHits.contains(file.id) else { continue }
-                if matched {
-                    score = terms.filter { name.contains($0) }.count * 2 + 1
-                    if name.hasPrefix(phrase) { score += 3 }
+                let parent = file.url.deletingLastPathComponent().lastPathComponent
+                let descriptors = [parent, file.profile?.type?.displayName ?? "", file.profile?.category ?? ""]
+                let labels = Self.normalize((file.tags + file.keywords + descriptors).joined(separator: " "))
+                var matched = 0
+                for (i, word) in terms.enumerated() {
+                    if name.contains(word) {
+                        score += 3
+                    } else if labels.contains(word) {
+                        score += 2
+                    } else if (file.profile?.overlap(tokens[i]) ?? 0) > 0 {
+                        score += 1
+                    } else {
+                        continue
+                    }
+                    matched += 1
                 }
+                let semantic = file.profile.flatMap { intent?.score($0) } ?? 0
+                let exact = matched == terms.count
+                guard exact || contentHits.contains(file.id) || semantic > 0 else { continue }
+                if name.hasPrefix(phrase) { score += 12 }
+                if exact { score += 8 }
+                if contentHits.contains(file.id) { score += 5 }
+                score += semantic
             }
             ranked.append((file, score))
         }
