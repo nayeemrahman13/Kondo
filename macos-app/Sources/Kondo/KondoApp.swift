@@ -98,12 +98,21 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    @objc func toggleSearch() {
+        if state.config.onboardingCompleted { state.search.toggle(state: state) }
+        else { showOnboardingWindow() }
+    }
+
     private func updateMenuBarItem(visible: Bool) {
         if visible {
             if statusItem == nil {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
                 item.button?.image = KondoIcon.menuBarImage()
                 let menu = NSMenu()
+                let search = NSMenuItem(title: "Find a File…", action: #selector(toggleSearch), keyEquivalent: "")
+                search.target = self
+                menu.addItem(search)
+                menu.addItem(.separator())
                 let settingsItem = NSMenuItem(title: "Open Kondo Settings…", action: #selector(showSettingsWindow), keyEquivalent: ",")
                 settingsItem.target = self
                 menu.addItem(settingsItem)
