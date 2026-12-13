@@ -142,12 +142,22 @@ public struct FileOrganizer: Sendable {
 
         // Optional Pass 2 renaming (only when explicitly enabled for the category and filename is generic)
         var proposedBaseName: String?
-        if shouldAttemptRename(for: standardizedFile, category: primaryCategory) {
-            proposedBaseName = try await proposeDescriptiveBaseName(
-                evidence: evidence,
-                category: primaryCategory,
-                engine: engine
-            )
+        let screenshot = evidence.isScreenshot || primaryCategory.id == "screenshots"
+        let renameCategory = screenshot ? config.category(for: "screenshots") : primaryCategory
+        if shouldAttemptRename(for: standardizedFile, category: renameCategory) {
+            if screenshot {
+                if renameCategory.id == "screenshots", evidence.mimeType.hasPrefix("image/"),
+                   let sensitiveAnswer, !sensitiveAnswer.isAffirmative,
+                   sensitiveAnswer.value != nil || sensitiveAnswer.noul != nil {
+                    proposedBaseName = try await ScreenshotNaming.propose(
+                        evidence, engine: engine, threshold: config.confidenceThreshold
+                    )
+                }
+            } else {
+                proposedBaseName = try await proposeDescriptiveBaseName(
+                    evidence: evidence, category: primaryCategory, engine: engine
+                )
+            }
         }
 
         let dest = computeDestination(

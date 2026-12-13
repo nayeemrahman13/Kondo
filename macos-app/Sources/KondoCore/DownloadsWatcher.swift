@@ -5,7 +5,7 @@ import OSLog
 public final class DownloadsWatcher: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.kondo.app", category: "DownloadsWatcher")
 
-    private let watchDirectoryURL: URL
+    private let watchDirectoryURLs: [URL]
     private let stabilizeSeconds: Double
     private let gracePeriodSeconds: Double
     private let catalog: FileCatalog?
@@ -22,12 +22,13 @@ public final class DownloadsWatcher: @unchecked Sendable {
 
     public init(
         watchDirectoryURL: URL,
+        additionalDirectories: [URL] = [],
         stabilizeSeconds: Double = 2.0,
         gracePeriodSeconds: Double = 15.0,
         catalog: FileCatalog? = nil,
         onFileReady: @escaping @Sendable (URL) async -> Void
     ) {
-        self.watchDirectoryURL = watchDirectoryURL.standardizedFileURL
+        self.watchDirectoryURLs = Array(Set(([watchDirectoryURL] + additionalDirectories).map(FileCatalog.canonical)))
         self.stabilizeSeconds = max(0.25, stabilizeSeconds)
         self.gracePeriodSeconds = max(0.0, gracePeriodSeconds)
         self.catalog = catalog
@@ -42,7 +43,7 @@ public final class DownloadsWatcher: @unchecked Sendable {
     public func start() {
         queue.sync {
             guard streamRef == nil else { return }
-            let paths = [watchDirectoryURL.path] as CFArray
+            let paths = watchDirectoryURLs.map(\.path) as CFArray
             // The stream owns the callback context without keeping the watcher alive.
             let box = StreamContext(self)
             defer { withExtendedLifetime(box) {} }
@@ -73,7 +74,7 @@ public final class DownloadsWatcher: @unchecked Sendable {
                 0.5,
                 flags
             ) else {
-                Self.logger.error("Failed to create FSEventStream for \(self.watchDirectoryURL.path)")
+                Self.logger.error("Failed to create capture FSEventStream")
                 return
             }
             FSEventStreamSetDispatchQueue(stream, queue)
@@ -84,7 +85,7 @@ public final class DownloadsWatcher: @unchecked Sendable {
             }
             if let catalog { Task { await catalog.rebuild() } }
             streamRef = stream
-            Self.logger.info("Started watching \(self.watchDirectoryURL.path)")
+            Self.logger.info("Started watching \(self.watchDirectoryURLs.count) capture folders")
         }
     }
 
@@ -126,9 +127,13 @@ public final class DownloadsWatcher: @unchecked Sendable {
     }
 
     private func handleEvent(path: String) {
-        let url = URL(fileURLWithPath: path).standardizedFileURL
-        // Only watch direct top-level files in watchDirectoryURL
-        guard url.deletingLastPathComponent().standardizedFileURL == watchDirectoryURL else {
+        // FSEvents reports real paths, matching the canonical roots.
+        let url = URL(fileURLWithPath: path)
+        guard watchDirectoryURLs.contains(where: { root in
+            let parts = url.pathComponents.dropFirst(root.pathComponents.count)
+            return url.path.hasPrefix(root.path + "/") && (1...2).contains(parts.count)
+                && !parts.contains(where: { $0.hasPrefix(".") })
+        }) else {
             return
         }
         let name = url.lastPathComponent

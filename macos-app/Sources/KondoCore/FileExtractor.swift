@@ -45,6 +45,16 @@ public struct ExtractedEvidence: Sendable, Equatable {
         self.notes = notes
     }
 
+    var isScreenshot: Bool {
+        isScreenCapture || Self.hasScreenshotName(fileURL)
+    }
+
+    static func hasScreenshotName(_ url: URL) -> Bool {
+        url.deletingPathExtension().lastPathComponent.range(
+            of: #"^Screen\s?Shot\s+\d{4}"#, options: [.regularExpression, .caseInsensitive]
+        ) != nil
+    }
+
     public func renderStateText() -> String {
         var lines: [String] = [
             "Downloaded File Metadata",
@@ -114,6 +124,7 @@ public enum FileExtractor {
         } else if FileExtensionSets.images.contains(ext) || mimeType.hasPrefix("image/") {
             let (exif, dataURL, ocrText, imgNotes) = extractImage(
                 at: standardized,
+                screenshot: isScreenCapture || ExtractedEvidence.hasScreenshotName(standardized),
                 maxImageEdge: maxImageEdge,
                 maxTextChars: maxTextChars
             )
@@ -287,6 +298,7 @@ public enum FileExtractor {
 
     private static func extractImage(
         at url: URL,
+        screenshot: Bool,
         maxImageEdge: Int,
         maxTextChars: Int
     ) -> (exif: [String: String], imageDataURL: String?, ocrText: String, notes: [String]) {
@@ -323,7 +335,7 @@ public enum FileExtractor {
         var ocrText = ""
         if let cgImage {
             dataURL = encodeJPEGDataURL(cgImage: cgImage, maxEdge: maxImageEdge)
-            ocrText = truncate(recognizeText(in: cgImage), maxChars: min(maxTextChars, 1200))
+            ocrText = truncate(recognizeText(in: cgImage, accurate: screenshot), maxChars: min(maxTextChars, 1200))
         }
         return (exif, dataURL, ocrText, [])
     }
@@ -348,10 +360,10 @@ public enum FileExtractor {
         return "data:image/jpeg;base64,\(b64)"
     }
 
-    private static func recognizeText(in cgImage: CGImage) -> String {
+    private static func recognizeText(in cgImage: CGImage, accurate: Bool = false) -> String {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
-        request.usesLanguageCorrection = false
+        request.recognitionLevel = accurate ? .accurate : .fast
+        request.usesLanguageCorrection = accurate
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         do {
             try handler.perform([request])

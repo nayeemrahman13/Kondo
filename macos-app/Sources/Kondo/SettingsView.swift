@@ -7,6 +7,8 @@ struct SettingsView: View {
 
     enum Pane: String, CaseIterable {
         case downloads = "Downloads"
+        case workspace = "Working Set"
+        case cleanup = "Cleanup"
         case categories = "Categories"
         case uploads = "Uploads"
         case activity = "Activity"
@@ -15,6 +17,8 @@ struct SettingsView: View {
         var symbol: String {
             switch self {
             case .downloads: "arrow.down.circle"
+            case .workspace: "square.stack.3d.up"
+            case .cleanup: "archivebox"
             case .categories: "tag"
             case .uploads: "arrow.up.doc"
             case .activity: "clock.arrow.circlepath"
@@ -60,6 +64,8 @@ struct SettingsView: View {
                     .padding(.top, 22)
                 switch selection {
                 case .downloads: downloads
+                case .workspace: WorkspaceControls(state: state)
+                case .cleanup: LifecycleControls(state: state)
                 case .categories: categories
                 case .uploads: uploads
                 case .activity: activity
@@ -142,7 +148,7 @@ struct SettingsView: View {
             Section("File classification") { ModelControls(state: state) }
             Section("Document index") {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Kondo indexes new downloads on this Mac. Index existing documents and images without renaming, tagging, or moving them.")
+                    Text("Index documents and images across your working set without renaming, tagging, or moving them.")
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         if let task = state.indexing {
@@ -217,7 +223,9 @@ struct SettingsView: View {
                             Circle().fill(category.tagColor.color).frame(width: 10, height: 10)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(category.displayName).fontWeight(.medium)
-                                Text(category.description)
+                                Text(category.id == "screenshots"
+                                    ? "Use visible text or the main subject. Keep the original name if the capture seems private or unclear."
+                                    : category.description)
                                     .font(.callout)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -271,8 +279,14 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).fontWeight(.medium).strikethrough(undone)
                     .lineLimit(1).truncationMode(.middle).help(op.destPath)
-                Text(op.appliedTags.isEmpty ? category.displayName : op.appliedTags.joined(separator: ", "))
+                Text(op.mode == "archive" ? "Archived · Undo restores the original location" :
+                    op.appliedTags.isEmpty ? category.displayName : op.appliedTags.joined(separator: ", "))
                     .font(.callout).foregroundStyle(.secondary)
+                if op.mode == "archive", !undone {
+                    Button("Reveal Archive") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: op.destPath)])
+                    }.buttonStyle(.link)
+                }
                 Text(Date(timeIntervalSince1970: op.createdAt), format: .dateTime.month().day().hour().minute())
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -280,6 +294,10 @@ struct SettingsView: View {
             if undone {
                 Text("Undone").foregroundStyle(.secondary)
             } else if op.status == "applied" {
+                if op.mode == "archive" {
+                    Button("Undo Batch") { state.undoArchiveBatch(source: op.source) }
+                        .accessibilityLabel("Undo archive batch containing \(name)")
+                }
                 Button("Undo") { state.undoOperation(id: op.id) }
                     .buttonStyle(.bordered)
                     .accessibilityLabel("Undo changes to \(name)")
