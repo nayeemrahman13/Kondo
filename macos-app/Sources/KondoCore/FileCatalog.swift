@@ -63,7 +63,7 @@ public actor FileCatalog {
     public func rebuild() {
         folders.removeAll()
         let result = Self.scan(root)
-        entries = Dictionary(uniqueKeysWithValues: result.files.map { ($0.id, $0) })
+        entries = Dictionary(result.files.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         folders = result.directories
         loaded = result.success
         for file in result.files { index.restore(file.revision) }

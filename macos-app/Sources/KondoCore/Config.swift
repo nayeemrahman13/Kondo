@@ -318,11 +318,11 @@ public struct KondoConfig: Codable, Equatable, Sendable {
     }
 
     public var categoryCriteria: [String: String] {
-        Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0.description) })
+        Dictionary(categories.map { ($0.id, $0.description) }, uniquingKeysWith: { first, _ in first })
     }
 
     public var labelCriteria: [String: String] {
-        Dictionary(uniqueKeysWithValues: categories.filter { $0.id != "other" }.map { ($0.id, $0.description) })
+        categoryCriteria.filter { $0.key != "other" }
     }
 
     public var tagColorsMap: [String: TagColor] {
@@ -372,7 +372,12 @@ public struct ConfigStore: Sendable {
         do {
             let data = try Data(contentsOf: fileURL)
             let decoder = JSONDecoder()
-            return try decoder.decode(KondoConfig.self, from: data)
+            var config = try decoder.decode(KondoConfig.self, from: data)
+            let defaults = KondoConfig()
+            if config.maxTags < 0 { config.maxTags = defaults.maxTags }
+            if !(0...86400).contains(config.gracePeriodSeconds) { config.gracePeriodSeconds = defaults.gracePeriodSeconds }
+            if !(0...86400).contains(config.stabilizeSeconds) { config.stabilizeSeconds = defaults.stabilizeSeconds }
+            return config
         } catch {
             return KondoConfig()
         }

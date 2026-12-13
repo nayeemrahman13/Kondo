@@ -274,6 +274,7 @@ public actor LlamaServerEngine: DecisionEngine {
     private var idleGeneration: UInt64 = 0
     private var pressureMonitor: DispatchSourceMemoryPressure?
     private var underPressure = false
+    private var closed = false
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Error>] = []
     private(set) var visionLoaded = false
@@ -339,11 +340,13 @@ public actor LlamaServerEngine: DecisionEngine {
         // Actors can accept another call while awaiting startup or an HTTP response.
         // Only one request may own the server, including during a vision upgrade.
         try Task.checkCancellation()
+        guard !closed else { throw CancellationError() }
         if busy {
             try await withCheckedThrowingContinuation { waiters.append($0) }
         }
         busy = true
         defer { finishRequest() }
+        guard !closed else { throw CancellationError() }
         try Task.checkCancellation()
         cancelIdleTimer()
         startPressureMonitor()
@@ -391,7 +394,9 @@ public actor LlamaServerEngine: DecisionEngine {
         }
     }
 
+    /// Final shutdown. Late work from a cancelled search must not restart the helper.
     public func shutdown() {
+        closed = true
         for waiter in waiters { waiter.resume(throwing: CancellationError()) }
         waiters.removeAll()
         pressureMonitor?.cancel()

@@ -115,11 +115,15 @@ struct SearchPalette: View {
 
 private struct FilePreview: NSViewRepresentable {
     let url: URL
-    func makeNSView(context: Context) -> QLPreviewView {
-        let view = QLPreviewView(frame: .zero, style: .normal)!
+    func makeNSView(context: Context) -> NSView {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let view = QLPreviewView(frame: .zero, style: .normal) else {
+            return NSHostingView(rootView: ContentUnavailableView("Preview unavailable",
+                systemImage: "doc", description: Text("Press Esc to return to search.")))
+        }
         view.previewItem = url as NSURL
         return view
     }
-    func updateNSView(_ nsView: QLPreviewView, context: Context) {}
-    static func dismantleNSView(_ nsView: QLPreviewView, coordinator: ()) { nsView.close() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+    static func dismantleNSView(_ nsView: NSView, coordinator: ()) { (nsView as? QLPreviewView)?.close() }
 }

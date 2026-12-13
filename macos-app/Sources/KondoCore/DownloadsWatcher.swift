@@ -12,8 +12,13 @@ public final class DownloadsWatcher: @unchecked Sendable {
     private let onFileReady: @Sendable (URL) async -> Void
 
     private let queue = DispatchQueue(label: "com.kondo.app.downloads-watcher")
+    private let queueKey = DispatchSpecificKey<Void>()
+    private final class StreamContext {
+        weak var owner: DownloadsWatcher?
+        init(_ owner: DownloadsWatcher) { self.owner = owner }
+    }
     private var streamRef: FSEventStreamRef?
-    private var pendingTasks: [String: Task<Void, Never>] = [:]
+    private var pendingTasks: [String: (id: UUID, task: Task<Void, Never>)] = [:]
 
     public init(
         watchDirectoryURL: URL,
@@ -27,6 +32,7 @@ public final class DownloadsWatcher: @unchecked Sendable {
         self.gracePeriodSeconds = max(0.0, gracePeriodSeconds)
         self.catalog = catalog
         self.onFileReady = onFileReady
+        queue.setSpecific(key: queueKey, value: ())
     }
 
     deinit {
@@ -37,11 +43,20 @@ public final class DownloadsWatcher: @unchecked Sendable {
         queue.sync {
             guard streamRef == nil else { return }
             let paths = [watchDirectoryURL.path] as CFArray
+            // The stream owns the callback context without keeping the watcher alive.
+            let box = StreamContext(self)
+            defer { withExtendedLifetime(box) {} }
             var context = FSEventStreamContext(
                 version: 0,
-                info: Unmanaged.passUnretained(self).toOpaque(),
-                retain: nil,
-                release: nil,
+                info: Unmanaged.passUnretained(box).toOpaque(),
+                retain: { pointer in
+                    guard let pointer else { return nil }
+                    _ = Unmanaged<StreamContext>.fromOpaque(pointer).retain()
+                    return pointer
+                },
+                release: { pointer in
+                    if let pointer { Unmanaged<StreamContext>.fromOpaque(pointer).release() }
+                },
                 copyDescription: nil
             )
             let flags = FSEventStreamCreateFlags(
@@ -62,7 +77,11 @@ public final class DownloadsWatcher: @unchecked Sendable {
                 return
             }
             FSEventStreamSetDispatchQueue(stream, queue)
-            FSEventStreamStart(stream)
+            guard FSEventStreamStart(stream) else {
+                FSEventStreamInvalidate(stream)
+                FSEventStreamRelease(stream)
+                return
+            }
             if let catalog { Task { await catalog.rebuild() } }
             streamRef = stream
             Self.logger.info("Started watching \(self.watchDirectoryURL.path)")
@@ -70,23 +89,29 @@ public final class DownloadsWatcher: @unchecked Sendable {
     }
 
     public func stop() {
-        queue.sync {
-            if let stream = streamRef {
-                FSEventStreamStop(stream)
-                FSEventStreamInvalidate(stream)
-                FSEventStreamRelease(stream)
-                streamRef = nil
-            }
-            for task in pendingTasks.values {
-                task.cancel()
-            }
-            pendingTasks.removeAll()
+        // A callback can drop the last strong reference on this queue.
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            stopOnQueue()
+        } else {
+            queue.sync { stopOnQueue() }
         }
     }
 
-    private static let fsEventsCallback: FSEventStreamCallback = { _, info, numEvents, eventPaths, flags, _ in
+    private func stopOnQueue() {
+        if let stream = streamRef {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            streamRef = nil
+        }
+        for pending in pendingTasks.values { pending.task.cancel() }
+        pendingTasks.removeAll()
+    }
+
+    private static let fsEventsCallback: FSEventStreamCallback = { stream, info, numEvents, eventPaths, flags, _ in
         guard let info else { return }
-        let watcher = Unmanaged<DownloadsWatcher>.fromOpaque(info).takeUnretainedValue()
+        guard let watcher = Unmanaged<StreamContext>.fromOpaque(info).takeUnretainedValue().owner,
+              watcher.streamRef == stream else { return }
         let cfArray = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue()
         guard let paths = cfArray as? [String] else { return }
         if let catalog = watcher.catalog {
@@ -117,13 +142,15 @@ public final class DownloadsWatcher: @unchecked Sendable {
         }
 
         let key = url.path
-        pendingTasks[key]?.cancel()
+        pendingTasks[key]?.task.cancel()
 
         let stabilize = stabilizeSeconds
         let grace = gracePeriodSeconds
         let callback = onFileReady
 
-        pendingTasks[key] = Task { [weak self] in
+        let id = UUID()
+        let task = Task { [weak self] in
+            defer { self?.clearPending(key: key, id: id) }
             if grace > 0 {
                 try? await Task.sleep(for: .seconds(grace))
             }
@@ -135,12 +162,13 @@ public final class DownloadsWatcher: @unchecked Sendable {
             guard !Task.isCancelled else { return }
 
             await callback(url)
-            self?.clearPending(key: key)
         }
+        pendingTasks[key] = (id, task)
     }
 
-    private func clearPending(key: String) {
+    private func clearPending(key: String, id: UUID) {
         queue.async { [weak self] in
+            guard self?.pendingTasks[key]?.id == id else { return }
             self?.pendingTasks.removeValue(forKey: key)
         }
     }
