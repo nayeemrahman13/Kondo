@@ -268,17 +268,42 @@ public actor LlamaServerEngine: DecisionEngine {
     private let modelsDirectory: URL
     private let port: Int
     private let idleTimeoutSeconds: Double
+    private let binary: URL?
     private var process: Process?
     private var idleTask: Task<Void, Never>?
+    private var idleGeneration: UInt64 = 0
+    private var pressureMonitor: DispatchSourceMemoryPressure?
+    private var underPressure = false
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Error>] = []
+    private(set) var visionLoaded = false
+    var isRunning: Bool { process?.isRunning == true }
 
     public init(
         modelsDirectory: URL = KondoPaths.modelsDirectory,
         port: Int = 18_421,
-        idleTimeoutSeconds: Double = 300
+        idleTimeoutSeconds: Double? = nil
     ) {
+        self.init(modelsDirectory: modelsDirectory, port: port,
+                  idleTimeoutSeconds: idleTimeoutSeconds, binary: Self.locateLlamaServerBinary())
+    }
+
+    init(modelsDirectory: URL, port: Int, idleTimeoutSeconds: Double?, binary: URL?) {
         self.modelsDirectory = modelsDirectory
         self.port = port
-        self.idleTimeoutSeconds = idleTimeoutSeconds
+        self.binary = binary
+        self.idleTimeoutSeconds = idleTimeoutSeconds ?? Self.idleSeconds(
+            physicalMemory: ProcessInfo.processInfo.physicalMemory
+        )
+    }
+
+    static func idleSeconds(physicalMemory: UInt64) -> Double {
+        let gib: UInt64 = 1 << 30
+        return switch physicalMemory {
+        case ...(8 * gib): 30
+        case ...(16 * gib): 120
+        default: 300
+        }
     }
 
     public static func locateLlamaServerBinary() -> URL? {
@@ -311,8 +336,19 @@ public actor LlamaServerEngine: DecisionEngine {
         questions: [String: SystemOneQuestion],
         images: [String] = []
     ) async throws -> SystemOneResponse {
-        try await ensureRunning()
-        scheduleIdleShutdown()
+        // Actors can accept another call while awaiting startup or an HTTP response.
+        // Only one request may own the server, including during a vision upgrade.
+        try Task.checkCancellation()
+        if busy {
+            try await withCheckedThrowingContinuation { waiters.append($0) }
+        }
+        busy = true
+        defer { finishRequest() }
+        try Task.checkCancellation()
+        cancelIdleTimer()
+        startPressureMonitor()
+        try await ensureRunning(needsVision: !images.isEmpty)
+        try Task.checkCancellation()
 
         let url = URL(string: "http://127.0.0.1:\(port)/v1/systemone")!
         var req = URLRequest(url: url)
@@ -338,45 +374,87 @@ public actor LlamaServerEngine: DecisionEngine {
         return try JSONDecoder().decode(SystemOneResponse.self, from: data)
     }
 
+    private func finishRequest() {
+        if !waiters.isEmpty {
+            waiters.removeFirst().resume()
+            return
+        }
+        busy = false
+        guard isRunning else { return }
+        if underPressure {
+            stopServer()
+        } else {
+            scheduleIdleShutdown()
+        }
+    }
+
     public func shutdown() {
-        idleTask?.cancel()
-        idleTask = nil
+        for waiter in waiters { waiter.resume(throwing: CancellationError()) }
+        waiters.removeAll()
+        pressureMonitor?.cancel()
+        pressureMonitor = nil
+        underPressure = false
+        stopServer()
+    }
+
+    private func stopServer() {
+        cancelIdleTimer()
         if let proc = process, proc.isRunning {
             proc.terminate()
             proc.waitUntilExit()
         }
         process = nil
+        visionLoaded = false
     }
 
-    private func ensureRunning() async throws {
-        if let proc = process, proc.isRunning {
-            return
+    private func startPressureMonitor() {
+        guard pressureMonitor == nil else { return }
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical])
+        source.setEventHandler { [weak self, weak source = source as AnyObject] in
+            guard let source = source as? DispatchSourceMemoryPressure else { return }
+            let elevated = !source.data.intersection([.warning, .critical]).isEmpty
+            Task { await self?.handleMemoryPressure(elevated) }
         }
-        guard let binary = Self.locateLlamaServerBinary() else {
-            throw DecisionEngineError.binaryNotFound
-        }
+        pressureMonitor = source
+        source.activate()
+    }
+
+    func handleMemoryPressure(_ elevated: Bool) {
+        underPressure = elevated
+        if elevated && !busy { stopServer() }
+    }
+
+    private func ensureRunning(needsVision: Bool) async throws {
+        if isRunning && (!needsVision || visionLoaded) { return }
+        guard let binary else { throw DecisionEngineError.binaryNotFound }
         let modelURL = modelsDirectory.appendingPathComponent(ModelSpec.modelFile.fileName)
         let mmprojURL = modelsDirectory.appendingPathComponent(ModelSpec.mmprojFile.fileName)
         let fm = FileManager.default
-        guard fm.fileExists(atPath: modelURL.path), fm.fileExists(atPath: mmprojURL.path) else {
+        guard fm.fileExists(atPath: modelURL.path), !needsVision || fm.fileExists(atPath: mmprojURL.path) else {
             throw DecisionEngineError.modelNotDownloaded
         }
 
+        stopServer()
         let proc = Process()
         proc.executableURL = binary
-        proc.arguments = [
-            "-m", modelURL.path,
-            "--mmproj", mmprojURL.path,
-            "--host", "127.0.0.1",
-            "--port", "\(port)",
-            "-b", "8192",
-            "-ub", "8192",
+        // System One requires the full input to fit a physical batch.
+        var arguments = [
+            "-m", modelURL.path, "--host", "127.0.0.1", "--port", "\(port)",
+            "-np", "1", "-c", "8192", "-b", "8192", "-ub", "8192",
         ]
+        if needsVision { arguments += ["--mmproj", mmprojURL.path] }
+        proc.arguments = arguments
+        let helpers = binary.deletingLastPathComponent()
         var env = ProcessInfo.processInfo.environment
-        env["GGML_BACKEND_DIR"] = binary.deletingLastPathComponent().path
+        env["GGML_BACKEND_DIR"] = helpers.path
+        let metal = helpers.appendingPathComponent("libggml-metal.so")
+        if fm.isReadableFile(atPath: metal.path) {
+            env["GGML_BACKEND_PATH"] = metal.path
+        }
         proc.environment = env
-        proc.standardOutput = Pipe()
-        proc.standardError = Pipe()
+        // Unconsumed pipes can fill and stall a long-lived server.
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
 
         do {
             try proc.run()
@@ -384,34 +462,49 @@ public actor LlamaServerEngine: DecisionEngine {
             throw DecisionEngineError.serverStartFailed(error.localizedDescription)
         }
         self.process = proc
+        var ready = false
+        defer {
+            if !ready && process === proc { stopServer() }
+        }
 
         let healthURL = URL(string: "http://127.0.0.1:\(port)/health")!
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             if !proc.isRunning {
-                self.process = nil
                 throw DecisionEngineError.serverStartFailed("llama-server exited early with status \(proc.terminationStatus)")
             }
             if let (_, resp) = try? await URLSession.shared.data(from: healthURL),
                let http = resp as? HTTPURLResponse,
                http.statusCode == 200 {
+                guard process === proc, proc.isRunning else { throw CancellationError() }
+                ready = true
+                visionLoaded = needsVision
                 Self.logger.info("llama-server healthy on port \(self.port)")
                 return
             }
             try await Task.sleep(for: .milliseconds(250))
         }
 
-        shutdown()
         throw DecisionEngineError.serverStartFailed("Timed out waiting for llama-server /health")
     }
 
-    private func scheduleIdleShutdown() {
+    private func cancelIdleTimer() {
+        idleGeneration &+= 1
         idleTask?.cancel()
+        idleTask = nil
+    }
+
+    private func scheduleIdleShutdown() {
+        cancelIdleTimer()
+        let generation = idleGeneration
         let timeout = idleTimeoutSeconds
         idleTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(timeout))
-            guard !Task.isCancelled else { return }
-            await self?.shutdown()
+            do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
+            await self?.expireIfIdle(generation)
         }
+    }
+
+    private func expireIfIdle(_ generation: UInt64) {
+        if generation == idleGeneration && !busy { stopServer() }
     }
 }

@@ -18,3 +18,40 @@ The JSON records elapsed milliseconds and raw yes probabilities in question orde
 The initial local run with Kondo 0.2.0 measured 375 ms for one question and 1,000 ms for five (warm medians). Both misclassified the statement. This checks the inference path only. No DSPy optimization or fitted weights are involved.
 
 For a learned combiner, keep these cases for development. Use separate labeled training, validation, and test documents grouped by source and template. Compare against a tuned single-question threshold and report false positives, missed matches, and latency on held-out data before changing the app.
+
+## Runtime profiles
+
+Use the same packaged helper for all three runs. The baseline preserves the original backend discovery behavior. A Homebrew installation may already find Metal.
+
+```sh
+helper=macos-app/dist/Kondo.app/Contents/Helpers/llama-server
+for profile in baseline metal optimized; do
+  python3 optimization/benchmark.py --server "$helper" --profile "$profile" > "build/$profile.json"
+done
+```
+
+The benchmark reports health-check startup separately from warm request latency. The optimized profile represents text inference before the first image. The app restarts the server once with the vision projector on the first image request, then keeps vision available until the server unloads. This saves memory on text workloads at the cost of that first switch.
+
+| Bundled helper on M5 Pro, 24 GiB | 1 question | 5 questions |
+| --- | ---: | ---: |
+| Original launch | 381 ms | 1,004 ms |
+| Explicit Metal | 32 ms | 53 ms |
+| Explicit Metal, one slot, 8,192 context, text only | 33 ms | 55 ms |
+
+All 48 answers agreed at a 0.5 threshold. The two Metal profiles had identical scores. The largest change from CPU to Metal was 0.0401 or less. The bank statement still triggered a false positive.
+
+During a separate profile sweep, the warm single-slot helper used about 1,224 MiB resident for text and 1,489 MiB with vision loaded. Resident size includes file-backed pages. These observations exclude the GUI, extraction, and OCR. Physical batches of 512 and 1,024 failed on a 1,172-token input. The app retains an 8,192-token physical batch.
+
+## Runtime verification
+
+To exercise the Swift engine with the installed model and a packaged helper, run from the repository root.
+
+```sh
+export KONDO_TEST_SERVER="$PWD/macos-app/dist/Kondo.app/Contents/Helpers/llama-server"
+cd macos-app
+swift test -c release
+```
+
+The opt-in test uses concurrent synthetic requests and the app icon. It simulates a memory pressure notification through the handler and uses a shortened idle timeout. Normal idle timeouts are 30 seconds through 8 GiB, 120 seconds through 16 GiB, and 300 seconds above 16 GiB.
+
+The release target is an 8 GiB base M1 MacBook Air. Repeat the profiles and lifecycle test there with a typical browser workload. Check physical footprint, memory pressure, swap growth, and time to the first image when switching from text. The M5 results do not establish M1 performance.

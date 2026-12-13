@@ -76,6 +76,8 @@ def evaluate(endpoint):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=("baseline", "metal", "optimized"), default="optimized",
+                        help="Original launch, original with explicit Metal, or optimized text runtime")
     parser.add_argument("--server", type=Path, default=shutil.which("llama-server"))
     parser.add_argument("--models", type=Path,
                         default=Path.home() / "Library/Application Support/Kondo/models")
@@ -91,6 +93,15 @@ def main():
     command = [args.server, "-m", model, "--mmproj", vision, "--host", "127.0.0.1",
                "--port", str(port), "-b", "8192", "-ub", "8192"]
     env = dict(os.environ, GGML_BACKEND_DIR=str(args.server.resolve().parent))
+    env.pop("GGML_BACKEND_PATH", None)
+    if args.profile != "baseline":
+        plugin = args.server.resolve().parent / "libggml-metal.so"
+        if plugin.is_file():
+            env["GGML_BACKEND_PATH"] = str(plugin)
+    if args.profile == "optimized":
+        command = [args.server, "-m", model, "--host", "127.0.0.1", "--port", str(port),
+                   "-np", "1", "-c", "8192", "-b", "8192", "-ub", "8192"]
+    started = time.monotonic()
     with subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL) as server:
         try:
             deadline = time.monotonic() + 60
@@ -104,7 +115,11 @@ def main():
                     time.sleep(0.25)
             else:
                 raise TimeoutError("Local llama-server did not become ready")
-            print(json.dumps(evaluate(endpoint), indent=2))
+            startup_ms = round(1000 * (time.monotonic() - started))
+            results = evaluate(endpoint)
+            results.update(profile=args.profile, startup_ms=startup_ms,
+                           explicit_metal="GGML_BACKEND_PATH" in env)
+            print(json.dumps(results, indent=2))
         finally:
             server.terminate()
             try:
