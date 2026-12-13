@@ -361,7 +361,10 @@ public actor LlamaServerEngine: DecisionEngine {
             questions: questions,
             images: images.isEmpty ? nil : images
         )
-        req.httpBody = try JSONEncoder().encode(payload)
+        // D1 tokenizes the question and criterion order. Keep it stable across launches.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        req.httpBody = try encoder.encode(payload)
 
         let (data, response) = try await URLSession.shared.data(for: req)
         guard let http = response as? HTTPURLResponse else {
