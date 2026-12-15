@@ -13,16 +13,38 @@ private struct ClickSnapshot: Sendable {
     let pageURL: String
     let buttonLabel: String
     let nearbyText: String
+    let hitFrame: CGRect?
+    let sectionFrame: CGRect?
+    let clickedIsMenu: Bool
+}
+
+private struct ConversationCaptureResult: Sendable {
+    let text: String
+    let snippetCount: Int
+    let containerSize: CGSize?
 }
 
 private enum AppliedFilterMode {
     case sidebar
     case searchField
+
+    var logName: String {
+        switch self {
+        case .sidebar: "sidebar"
+        case .searchField: "searchField"
+        }
+    }
 }
 
 private let browserHints: [String] = [
     "chrome", "arc", "brave", "edge", "safari", "firefox",
-    "opera", "zen", "dia", "vivaldi", "chromium",
+    "opera", "zen", "dia", "vivaldi", "chromium", "aside",
+]
+
+private let electronAppHints: [String] = [
+    "slack", "discord", "teams", "notion", "claude", "chatgpt",
+    "linear", "visual studio code", "vscode", "figma", "whatsapp",
+    "obsidian", "cursor", "electron",
 ]
 
 // MARK: - Accessibility Utilities
@@ -149,13 +171,48 @@ private func isBrowserApp(_ app: NSRunningApplication) -> Bool {
     return browserHints.contains(where: { lowerName.contains($0) || lowerBundle.contains($0) })
 }
 
-private func enableBrowserAccessibilityIfNeeded(_ app: NSRunningApplication, appElement: AXUIElement) {
+private func isElectronOrWebViewApp(_ app: NSRunningApplication) -> Bool {
+    let lowerName = (app.localizedName ?? "").lowercased()
+    let lowerBundle = (app.bundleIdentifier ?? "").lowercased()
+    return electronAppHints.contains(where: { lowerName.contains($0) || lowerBundle.contains($0) })
+}
+
+private func enableAppAccessibilityIfNeeded(_ app: NSRunningApplication, appElement: AXUIElement) {
     if isBrowserApp(app) {
         _ = AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
     }
+    if isElectronOrWebViewApp(app) {
+        _ = AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
 }
 
-private func extractBrowserURL(from appElement: AXUIElement, hitElement: AXUIElement?) -> String {
+private func nonPanelWindow(for appElement: AXUIElement, excluding activePanel: AXUIElement) -> AXUIElement? {
+    if let focused = axAttributeElement(appElement, kAXFocusedWindowAttribute),
+       !CFEqual(focused, activePanel),
+       !isLikelyOpenPanel(focused, isXPCService: false) {
+        return focused
+    }
+    var fallback: AXUIElement?
+    for win in axAttributeChildren(appElement, kAXWindowsAttribute) {
+        if CFEqual(win, activePanel) || isLikelyOpenPanel(win, isXPCService: false) {
+            continue
+        }
+        let subrole = axAttributeString(win, kAXSubroleAttribute) ?? ""
+        if subrole == kAXStandardWindowSubrole {
+            return win
+        }
+        if fallback == nil {
+            fallback = win
+        }
+    }
+    return fallback
+}
+
+private func extractBrowserURL(
+    from appElement: AXUIElement,
+    hitElement: AXUIElement?,
+    preferredWindow: AXUIElement? = nil
+) -> String {
     var current = hitElement
     for _ in 0..<8 {
         guard let el = current else { break }
@@ -166,7 +223,7 @@ private func extractBrowserURL(from appElement: AXUIElement, hitElement: AXUIEle
         current = axAttributeElement(el, kAXParentAttribute)
     }
 
-    guard let win = axAttributeElement(appElement, kAXFocusedWindowAttribute) else {
+    guard let win = preferredWindow ?? axAttributeElement(appElement, kAXFocusedWindowAttribute) else {
         return ""
     }
     for node in collectTree(win, maxDepth: 6, maxNodes: 160) {
@@ -289,11 +346,11 @@ private func findOpenPanel(
     return nil
 }
 
-private func captureClickSnapshot(at screenPoint: CGPoint) -> ClickSnapshot? {
+private func captureClickSnapshot(at screenPoint: CGPoint) -> (snapshot: ClickSnapshot, hitElement: AXUIElement?)? {
     guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
     let appName = app.localizedName ?? ""
     let appEl = AXUIElementCreateApplication(app.processIdentifier)
-    enableBrowserAccessibilityIfNeeded(app, appElement: appEl)
+    enableAppAccessibilityIfNeeded(app, appElement: appEl)
 
     let windowTitle = axAttributeElement(appEl, kAXFocusedWindowAttribute)
         .flatMap { axAttributeString($0, kAXTitleAttribute) } ?? ""
@@ -302,26 +359,71 @@ private func captureClickSnapshot(at screenPoint: CGPoint) -> ClickSnapshot? {
     let axPoint = CGPoint(x: screenPoint.x, y: primaryHeight - screenPoint.y)
 
     var hit: AXUIElement?
+    var clickedControl: AXUIElement?
     var buttonLabel = ""
     var nearbyText = ""
+    var hitFrame: CGRect?
+    var sectionFrame: CGRect?
+    var clickedIsMenu = false
 
     if AXUIElementCopyElementAtPosition(appEl, Float(axPoint.x), Float(axPoint.y), &hit) == .success,
        let hit {
+        let interactiveRoles: Set<String> = [kAXButtonRole, "AXMenuItem", "AXLink", "AXPopUpButton"]
+        clickedControl = hit
         buttonLabel = axLabel(for: hit) ?? ""
-        var sectionContainer: AXUIElement? = hit
-        var current: AXUIElement? = hit
-        for depth in 0..<4 {
-            guard let el = current else { break }
+
+        // Walk up up to 3 hops to locate the nearest interactive control if the click hit an icon/span inside a button.
+        var probe: AXUIElement? = hit
+        for _ in 0..<3 {
+            guard let el = probe else { break }
+            let role = axAttributeString(el, kAXRoleAttribute) ?? ""
+            if interactiveRoles.contains(role) {
+                clickedControl = el
+                if let lbl = axLabel(for: el) {
+                    buttonLabel = lbl
+                }
+                break
+            }
             if buttonLabel.isEmpty, let lbl = axLabel(for: el) {
                 buttonLabel = lbl
             }
+            guard let parent = axAttributeElement(el, kAXParentAttribute) else { break }
+            let pRole = axAttributeString(parent, kAXRoleAttribute) ?? ""
+            if pRole == "AXWebArea" || pRole == kAXWindowRole || pRole == kAXApplicationRole {
+                break
+            }
+            probe = parent
+        }
+
+        let controlAnchor = clickedControl ?? hit
+        let controlRole = axAttributeString(controlAnchor, kAXRoleAttribute) ?? ""
+        if controlRole == "AXMenuItem" || controlRole == "AXMenu" {
+            clickedIsMenu = true
+        }
+        hitFrame = axFrame(controlAnchor)
+
+        var sectionContainer: AXUIElement? = controlAnchor
+        var current: AXUIElement? = controlAnchor
+        for depth in 0..<4 {
+            guard let el = current else { break }
             if let parent = axAttributeElement(el, kAXParentAttribute) {
                 let pRole = axAttributeString(parent, kAXRoleAttribute) ?? ""
                 if pRole == "AXWebArea" || pRole == kAXWindowRole || pRole == kAXApplicationRole {
                     break
                 }
+                if pRole == "AXMenu" || pRole == "AXPopover" {
+                    clickedIsMenu = true
+                }
                 if depth >= 1 {
                     sectionContainer = parent
+                    sectionFrame = axFrame(parent)
+                    let candidateText = collectSectionText(from: parent, maxChars: 600)
+                    if !candidateText.isEmpty {
+                        nearbyText = candidateText
+                    }
+                    if candidateText.count >= 20 {
+                        break
+                    }
                 }
                 current = parent
             } else {
@@ -330,51 +432,261 @@ private func captureClickSnapshot(at screenPoint: CGPoint) -> ClickSnapshot? {
         }
 
         if let container = sectionContainer {
-            nearbyText = collectSectionText(from: container, maxChars: 1200)
+            let cRole = axAttributeString(container, kAXRoleAttribute) ?? ""
+            if cRole == "AXMenu" || cRole == "AXPopover" {
+                clickedIsMenu = true
+            }
+            if sectionFrame == nil {
+                sectionFrame = axFrame(container)
+            }
+            if nearbyText.isEmpty {
+                nearbyText = collectSectionText(from: container, maxChars: 600)
+            }
         }
     }
 
     let pageURL = extractBrowserURL(from: appEl, hitElement: hit)
-    return ClickSnapshot(
+    let snapshot = ClickSnapshot(
         pid: app.processIdentifier,
         timestamp: Date(),
         appName: appName,
         windowTitle: windowTitle,
         pageURL: pageURL,
         buttonLabel: buttonLabel,
-        nearbyText: nearbyText
+        nearbyText: nearbyText,
+        hitFrame: hitFrame,
+        sectionFrame: sectionFrame,
+        clickedIsMenu: clickedIsMenu
     )
+    return (snapshot, clickedControl ?? hit)
 }
 
 private func collectSectionText(from container: AXUIElement, maxChars: Int) -> String {
-    let nodes = collectTree(container, maxDepth: 5, maxNodes: 140)
+    let skipSubtreeRoles: Set<String> = [
+        kAXButtonRole, "AXImage", "AXMenuItem", "AXPopUpButton", kAXSheetRole, "AXDialog",
+    ]
+    var queue: [(AXUIElement, Int)] = [(container, 0)]
+    var idx = 0
+    var visited = 0
     var seen = Set<String>()
     var parts: [String] = []
     var totalChars = 0
 
-    for node in nodes {
+    while idx < queue.count, visited < 160 {
+        let (node, depth) = queue[idx]
+        idx += 1
+        visited += 1
+
         let role = axAttributeString(node, kAXRoleAttribute) ?? ""
-        guard role == kAXStaticTextRole
-            || role == "AXHeading"
-            || role == kAXButtonRole
-            || role == "AXLink"
-            || role == kAXGroupRole else {
+        if depth > 0, skipSubtreeRoles.contains(role) {
             continue
         }
-        guard let text = axLabel(for: node) else { continue }
-        let normalized = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty, normalized.count <= 240 else { continue }
-        let lower = normalized.lowercased()
-        guard !seen.contains(lower) else { continue }
-        seen.insert(lower)
-        parts.append(normalized)
-        totalChars += normalized.count + 1
-        if totalChars >= maxChars {
-            break
+
+        if role == kAXStaticTextRole || role == "AXHeading" {
+            if let text = axLabel(for: node) {
+                let normalized = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !normalized.isEmpty, normalized.count <= 240 {
+                    let lower = normalized.lowercased()
+                    if seen.insert(lower).inserted {
+                        parts.append(normalized)
+                        totalChars += normalized.count + 1
+                        if totalChars >= maxChars {
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        if depth < 6 {
+            for child in axAttributeChildren(node) {
+                queue.append((child, depth + 1))
+            }
         }
     }
     return parts.joined(separator: " ")
+}
+
+/// Captures the latest spatially aligned messages directly above a generic attach button using
+/// bottom-up reverse DFS with early stop. Only invoked after an NSOpenPanel is detected.
+private func collectRecentConversationText(
+    appPID: pid_t,
+    hitElement: AXUIElement?,
+    hitFrame: CGRect?,
+    sectionFrame: CGRect?,
+    clickedIsMenu: Bool,
+    activePanel: AXUIElement,
+    maxChars: Int = 600,
+    maxSnippets: Int = 8
+) -> ConversationCaptureResult {
+    guard let anchorFrame = hitFrame ?? sectionFrame else {
+        return ConversationCaptureResult(text: "", snippetCount: 0, containerSize: nil)
+    }
+
+    let band = UploadContext.conversationColumnBand(
+        anchorMinX: Double(anchorFrame.minX),
+        sectionMinX: sectionFrame.map { Double($0.minX) },
+        sectionWidth: sectionFrame.map { Double($0.width) },
+        clickedIsMenu: clickedIsMenu
+    )
+    let minX = CGFloat(band.minX)
+    let maxX = CGFloat(band.maxX)
+
+    // Locate the lowest ancestor container extending above the compose bar (preferring a thread column/drawer).
+    var searchRoot: AXUIElement?
+    var containerSize: CGSize?
+    if let hitElement {
+        var current: AXUIElement? = hitElement
+        var webAreaFallback: AXUIElement?
+        for _ in 0..<12 {
+            guard let el = current, let parent = axAttributeElement(el, kAXParentAttribute) else { break }
+            let pRole = axAttributeString(parent, kAXRoleAttribute) ?? ""
+            if pRole == kAXWindowRole || pRole == kAXApplicationRole {
+                break
+            }
+            if pRole == "AXWebArea" {
+                webAreaFallback = parent
+                break
+            }
+            if let frame = axFrame(parent),
+               frame.height >= 220,
+               frame.minY <= anchorFrame.minY - 120 {
+                searchRoot = parent
+                containerSize = frame.size
+                if frame.width <= 1100 {
+                    break
+                }
+            }
+            current = parent
+        }
+        if searchRoot == nil, let webArea = webAreaFallback {
+            searchRoot = webArea
+            containerSize = axFrame(webArea)?.size
+        }
+    }
+
+    if searchRoot == nil {
+        let appEl = AXUIElementCreateApplication(appPID)
+        if let win = axAttributeElement(appEl, kAXFocusedWindowAttribute) {
+            searchRoot = win
+            containerSize = axFrame(win)?.size
+        }
+    }
+    guard let root = searchRoot else {
+        return ConversationCaptureResult(text: "", snippetCount: 0, containerSize: nil)
+    }
+
+    let skipSubtreeRoles: Set<String> = [
+        kAXSheetRole, "AXDialog", kAXButtonRole, "AXImage", "AXToolbar",
+        "AXMenuBar", "AXMenu", "AXPopUpButton",
+    ]
+    // LIFO stack with children pushed in forward order visits the last/bottom-most children first
+    // (floating chat overlay at end of <body> and newest messages at the bottom of the thread).
+    var stack: [(AXUIElement, Int)] = [(root, 0)]
+    var visited = 0
+    var snippets: [(text: String, frame: CGRect)] = []
+    var seen = Set<String>()
+    var collectedChars = 0
+
+    while let (node, depth) = stack.popLast(), visited < 450 {
+        visited += 1
+
+        if CFEqual(node, activePanel) {
+            continue
+        }
+        let role = axAttributeString(node, kAXRoleAttribute) ?? ""
+        if depth > 0, skipSubtreeRoles.contains(role) {
+            continue
+        }
+
+        if role == kAXStaticTextRole || role == "AXHeading" {
+            if let frame = axFrame(node),
+               frame.maxY <= anchorFrame.maxY + 24,
+               frame.minY >= anchorFrame.minY - 520,
+               frame.maxX >= minX,
+               frame.minX <= maxX,
+               let raw = axLabel(for: node) {
+                let normalized = raw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !normalized.isEmpty, normalized.count <= 400, seen.insert(normalized.lowercased()).inserted {
+                    snippets.append((normalized, frame))
+                    collectedChars += normalized.count + 1
+                    if snippets.count >= maxSnippets || collectedChars >= maxChars {
+                        break
+                    }
+                }
+            }
+        } else if role == kAXTextAreaRole {
+            if let frame = axFrame(node),
+               frame.maxY <= anchorFrame.maxY + 24,
+               frame.minY >= anchorFrame.minY - 520,
+               frame.maxX >= minX,
+               frame.minX <= maxX,
+               let val = axAttributeString(node, kAXValueAttribute) {
+                let placeholder = axAttributeString(node, "AXPlaceholderValue") ?? ""
+                let normalized = val.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !normalized.isEmpty, normalized.count <= 400, normalized != placeholder,
+                   seen.insert(normalized.lowercased()).inserted {
+                    snippets.append((normalized, frame))
+                    collectedChars += normalized.count + 1
+                    if snippets.count >= maxSnippets || collectedChars >= maxChars {
+                        break
+                    }
+                }
+            }
+        }
+
+        if depth < 16 {
+            for child in axAttributeChildren(node) {
+                stack.append((child, depth + 1))
+            }
+        }
+    }
+
+    snippets.sort {
+        if abs($0.frame.minY - $1.frame.minY) > 4 {
+            return $0.frame.minY < $1.frame.minY
+        }
+        return $0.frame.minX < $1.frame.minX
+    }
+
+    let joined = snippets.map(\.text).joined(separator: "\n")
+    let finalText: String
+    if joined.count <= maxChars {
+        finalText = joined
+    } else {
+        let suffix = String(joined.suffix(maxChars))
+        if let nl = suffix.firstIndex(of: "\n") {
+            let after = suffix[suffix.index(after: nl)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            finalText = after.isEmpty ? suffix : after
+        } else {
+            finalText = suffix
+        }
+    }
+    return ConversationCaptureResult(text: finalText, snippetCount: snippets.count, containerSize: containerSize)
+}
+
+@discardableResult
+private func selectSearchScopeButton(in panel: AXUIElement, folderName: String) -> Bool {
+    let target = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !target.isEmpty else { return false }
+    let quoteChars = CharacterSet(charactersIn: "\"\u{201C}\u{201D}' ")
+    let nodes = collectTree(panel, maxDepth: 8, maxNodes: 300)
+    for node in nodes {
+        let role = axAttributeString(node, kAXRoleAttribute) ?? ""
+        guard role == kAXRadioButtonRole || role == kAXButtonRole else { continue }
+        guard let label = axLabel(for: node) else { continue }
+        let cleaned = label.trimmingCharacters(in: quoteChars)
+        if cleaned.caseInsensitiveCompare(target) == .orderedSame {
+            if axAttributeBool(node, kAXSelectedAttribute) || axAttributeString(node, kAXValueAttribute) == "1" {
+                return true
+            }
+            return AXUIElementPerformAction(node, kAXPressAction as CFString) == .success
+        }
+    }
+    return false
 }
 
 @discardableResult
@@ -494,6 +806,7 @@ final class FilterIndicatorController {
     private let panel: NSPanel
     private var autoDismissTask: Task<Void, Never>?
     var onClearRequested: (() -> Void)?
+    var onFileSelected: ((MatchedFile) -> Void)?
 
     init() {
         panel = NSPanel(
@@ -510,11 +823,15 @@ final class FilterIndicatorController {
         panel.collectionBehavior = [.canJoinAllSpaces, .transient]
     }
 
-    func show(label: String, anchorFrame: CGRect?) {
+    func show(label: String, quickPicks: [MatchedFile] = [], anchorFrame: CGRect?) {
         autoDismissTask?.cancel()
 
         let indicatorView = FilterIndicatorView(
             label: label,
+            quickPicks: quickPicks,
+            onSelectFile: { [weak self] file in
+                self?.onFileSelected?(file)
+            },
             onClear: { [weak self] in
                 self?.hide()
                 self?.onClearRequested?()
@@ -538,7 +855,7 @@ final class FilterIndicatorController {
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
         panel.orderFrontRegardless()
 
-        scheduleAutoDismiss(after: 3.5)
+        scheduleAutoDismiss(after: quickPicks.isEmpty ? 3.5 : 5.5)
     }
 
     func hide() {
@@ -589,6 +906,8 @@ final class UploadPickerMonitor {
     private let catalog: FileCatalog
     private var retrieval: Task<Void, Never>?
     private var lastClick: ClickSnapshot?
+    private var lastClickElement: AXUIElement?
+    private var lastNonPanelApp: NSRunningApplication?
     private var handledPanelHash: Int?
     private var activePanel: AXUIElement?
     private var activeFilterMode: AppliedFilterMode?
@@ -616,6 +935,39 @@ final class UploadPickerMonitor {
             clearAppliedFilter(in: panel, mode: mode, watchDirectoryURL: watchURL)
             self.activeFilterMode = nil
         }
+
+        indicator.onFileSelected = { [weak self] file in
+            guard let self, let panel = self.activePanel else { return }
+            let config = self.configProvider()
+            var mode: AppliedFilterMode?
+            let savedSearchURL = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Saved Searches/Kondo Matches.savedSearch")
+            let saved: Void? = try? FinderTags.writeDynamicSavedSearch(
+                to: savedSearchURL,
+                keywords: [],
+                fileNames: [file.name],
+                scopeURLs: config.captureDirectoryURLs
+            )
+            if saved != nil, selectSidebarLabel(in: panel, candidateLabels: ["Kondo Matches"]) {
+                mode = .sidebar
+            } else if config.autoSearchOpenPanel {
+                let query = Self.buildSearchQuery(for: [file])
+                if !query.isEmpty, populateSearchQuery(in: panel, query: query) {
+                    mode = .searchField
+                    if let root = UploadPrediction.singleContainingRoot(for: [file], roots: config.captureDirectoryURLs) {
+                        Task { @MainActor [weak self] in
+                            try? await Task.sleep(for: .milliseconds(150))
+                            guard let self, let livePanel = self.activePanel else { return }
+                            _ = selectSearchScopeButton(in: livePanel, folderName: root.lastPathComponent)
+                        }
+                    }
+                }
+            }
+            if let mode {
+                self.activeFilterMode = mode
+                self.indicator.show(label: file.name, quickPicks: [], anchorFrame: axFrame(panel))
+            }
+        }
     }
 
     /// Starts passive monitoring. Never prompts for Accessibility permission on launch.
@@ -638,15 +990,21 @@ final class UploadPickerMonitor {
 
         if let currentFront = NSWorkspace.shared.frontmostApplication, AccessibilityTools.isTrusted() {
             let appEl = AXUIElementCreateApplication(currentFront.processIdentifier)
-            enableBrowserAccessibilityIfNeeded(currentFront, appElement: appEl)
+            enableAppAccessibilityIfNeeded(currentFront, appElement: appEl)
+            let bid = (currentFront.bundleIdentifier ?? "").lowercased()
+            if currentFront.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+               !bid.contains("openandsavepanelservice") {
+                lastNonPanelApp = currentFront
+            }
         }
 
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
             let loc = NSEvent.mouseLocation
             Task { @MainActor [weak self] in
                 guard let self, self.configProvider().uploadHelperEnabled, AccessibilityTools.isTrusted() else { return }
-                if let snap = captureClickSnapshot(at: loc) {
-                    self.lastClick = snap
+                if let captured = captureClickSnapshot(at: loc) {
+                    self.lastClick = captured.snapshot
+                    self.lastClickElement = captured.hitElement
                 }
             }
         }
@@ -679,12 +1037,15 @@ final class UploadPickerMonitor {
     private func handleAppActivated(_ app: NSRunningApplication) {
         if AccessibilityTools.isTrusted() {
             let appEl = AXUIElementCreateApplication(app.processIdentifier)
-            enableBrowserAccessibilityIfNeeded(app, appElement: appEl)
+            enableAppAccessibilityIfNeeded(app, appElement: appEl)
         }
         let pid = app.processIdentifier
         let bid = (app.bundleIdentifier ?? "").lowercased()
         let isKondo = pid == ProcessInfo.processInfo.processIdentifier
         let isOpenPanelXPC = bid.contains("openandsavepanelservice")
+        if !isKondo && !isOpenPanelXPC {
+            lastNonPanelApp = app
+        }
         if let ownerPID, pid != ownerPID, !isKondo, !isOpenPanelXPC {
             dismissActivePanel()
         }
@@ -696,6 +1057,7 @@ final class UploadPickerMonitor {
         activePanel = nil
         activeFilterMode = nil
         ownerPID = nil
+        lastClickElement = nil
         indicator.hide()
     }
 
@@ -703,6 +1065,7 @@ final class UploadPickerMonitor {
         let config = configProvider()
         guard config.uploadHelperEnabled, AccessibilityTools.isTrusted() else {
             lastClick = nil
+            lastClickElement = nil
             if handledPanelHash != nil {
                 dismissActivePanel()
             }
@@ -714,11 +1077,17 @@ final class UploadPickerMonitor {
             return
         }
 
-        if let click = lastClick, Date().timeIntervalSince(click.timestamp) > 4 { lastClick = nil }
+        if let click = lastClick, Date().timeIntervalSince(click.timestamp) > 4 {
+            lastClick = nil
+            lastClickElement = nil
+        }
         let isPanelService = front.bundleIdentifier?.lowercased().contains("openandsavepanelservice") == true
-        if !isPanelService, lastClick?.pid != front.processIdentifier { lastClick = nil }
+        if !isPanelService, lastClick?.pid != front.processIdentifier {
+            lastClick = nil
+            lastClickElement = nil
+        }
         let recentClickActive = lastClick != nil
-        let allowXPC = isBrowserApp(front) || recentClickActive
+        let allowXPC = isBrowserApp(front) || isElectronOrWebViewApp(front) || recentClickActive
 
         guard let found = findOpenPanel(frontmost: front, allowXPCFallback: allowXPC) else {
             if handledPanelHash != nil {
@@ -729,6 +1098,8 @@ final class UploadPickerMonitor {
 
         let panelHash = Int(CFHash(found.panel))
         guard handledPanelHash != panelHash else { return }
+        let savedClick = lastClick
+        let savedClickElement = lastClickElement
         dismissActivePanel()
         handledPanelHash = panelHash
         activePanel = found.panel
@@ -737,37 +1108,70 @@ final class UploadPickerMonitor {
 
         let frame = axFrame(found.panel)
         let snapshot: ClickSnapshot
-        if let click = lastClick {
+        if let click = savedClick {
             snapshot = click
         } else {
-            let frontEl = AXUIElementCreateApplication(front.processIdentifier)
-            let winTitle = axAttributeElement(frontEl, kAXFocusedWindowAttribute)
-                .flatMap { axAttributeString($0, kAXTitleAttribute) } ?? ""
-            let urlStr = extractBrowserURL(from: frontEl, hitElement: nil)
+            let fallbackApp = isPanelService ? (lastNonPanelApp ?? front) : front
+            let frontEl = AXUIElementCreateApplication(fallbackApp.processIdentifier)
+            let targetWin = nonPanelWindow(for: frontEl, excluding: found.panel)
+            let winTitle = targetWin.flatMap { axAttributeString($0, kAXTitleAttribute) } ?? ""
+            let urlStr = extractBrowserURL(from: frontEl, hitElement: nil, preferredWindow: targetWin)
             snapshot = ClickSnapshot(
-                pid: front.processIdentifier,
+                pid: fallbackApp.processIdentifier,
                 timestamp: Date(),
-                appName: front.localizedName ?? "",
+                appName: fallbackApp.localizedName ?? "",
                 windowTitle: winTitle,
                 pageURL: urlStr,
                 buttonLabel: "",
-                nearbyText: ""
+                nearbyText: "",
+                hitFrame: nil,
+                sectionFrame: nil,
+                clickedIsMenu: false
             )
         }
 
-        let ctx = UploadContext(
+        let watchURL = config.watchDirectoryURL
+        guard config.autoFilterOpenPanel else { return }
+        let autoSearch = config.autoSearchOpenPanel
+        let engine = engineProvider()
+
+        let baseContext = UploadContext(
             buttonLabel: snapshot.buttonLabel,
             windowTitle: snapshot.windowTitle,
             appName: snapshot.appName,
             nearbyText: snapshot.nearbyText,
             pageURL: snapshot.pageURL
         )
-        let watchURL = config.watchDirectoryURL
-        guard config.autoFilterOpenPanel else { return }
-        let autoSearch = config.autoSearchOpenPanel
-        let engine = engineProvider()
+        let convCapture = baseContext.isGenericButtonLabel
+            ? collectRecentConversationText(
+                appPID: snapshot.pid,
+                hitElement: savedClickElement,
+                hitFrame: snapshot.hitFrame,
+                sectionFrame: snapshot.sectionFrame,
+                clickedIsMenu: snapshot.clickedIsMenu,
+                activePanel: found.panel
+            )
+            : ConversationCaptureResult(text: "", snippetCount: 0, containerSize: nil)
+        let ctx = UploadContext(
+            buttonLabel: snapshot.buttonLabel,
+            windowTitle: snapshot.windowTitle,
+            appName: snapshot.appName,
+            nearbyText: snapshot.nearbyText,
+            pageURL: snapshot.pageURL,
+            conversationText: convCapture.text
+        )
+
+        let containerDesc: String = if let sz = convCapture.containerSize {
+            "\(Int(sz.width.rounded()))x\(Int(sz.height.rounded()))"
+        } else {
+            "none"
+        }
+        Self.logger.info(
+            "OpenPanel context app=\(snapshot.appName, privacy: .public) genericButton=\(ctx.isGenericButtonLabel, privacy: .public) ambiguousSurface=\(ctx.isAmbiguousSurface, privacy: .public) clickedIsMenu=\(snapshot.clickedIsMenu, privacy: .public) buttonChars=\(snapshot.buttonLabel.count, privacy: .public) nearbyChars=\(snapshot.nearbyText.count, privacy: .public) convSnippets=\(convCapture.snippetCount, privacy: .public) convChars=\(convCapture.text.count, privacy: .public) container=\(containerDesc, privacy: .public)"
+        )
 
         lastClick = nil
+        lastClickElement = nil
         retrieval = Task { [weak self, catalog] in
             let prediction = await UploadPredictor.predict(
                 context: ctx,
@@ -782,36 +1186,45 @@ final class UploadPickerMonitor {
                   self.handledPanelHash == panelHash,
                   let panel = self.activePanel else { return }
 
+            let cats = prediction.categoryIds.isEmpty ? "none" : prediction.categoryIds.joined(separator: ",")
+            let conf = String(format: "%.2f", prediction.confidence)
+
             guard AccessibilityTools.isTrusted(),
-                  !prediction.displayLabel.isEmpty,
-                  !prediction.matchedFiles.isEmpty else {
+                  let strategy = prediction.openPanelFilterStrategy(context: ctx, config: config) else {
                 // Never filter a file dialog to an empty state; stay silent if nothing matches locally.
+                Self.logger.info(
+                    "OpenPanel decision source=\(prediction.source, privacy: .public) categories=\(cats, privacy: .public) confidence=\(conf, privacy: .public) matches=\(prediction.matchedFiles.count, privacy: .public) strategy=none applied=none"
+                )
                 return
             }
 
             var appliedMode: AppliedFilterMode?
-            let needsNames = prediction.matchedFiles.contains { file in
-                !file.tags.contains(where: prediction.tags.contains)
-            }
-            if prediction.source == "d1-2B" || !ctx.allowedExtensions.isEmpty || !prediction.documentTypes.isEmpty || needsNames || config.mode == .folders {
-                // Fine-grained acceptable document list (e.g. Proof of Identity: Passport, Driver's License, State ID)
+            let scopeFiles: [MatchedFile]
+            let strategyDesc: String
+            switch strategy {
+            case .focusedFiles(let targetFiles):
+                strategyDesc = "focused"
+                scopeFiles = targetFiles
+                // Fine-grained acceptable document list or focused company/context match(es)
                 let savedSearchURL = FileManager.default.homeDirectoryForCurrentUser
                     .appendingPathComponent("Library/Saved Searches/Kondo Matches.savedSearch")
                 let saved: Void? = try? FinderTags.writeDynamicSavedSearch(
                     to: savedSearchURL,
                     keywords: [],
-                    fileNames: prediction.matchedFiles.map(\.name),
-                    scopeURLs: [watchURL]
+                    fileNames: targetFiles.map(\.name),
+                    scopeURLs: config.captureDirectoryURLs
                 )
                 if saved != nil, selectSidebarLabel(in: panel, candidateLabels: ["Kondo Matches"]) {
                     appliedMode = .sidebar
                 } else if autoSearch {
-                    let query = Self.buildSearchQuery(for: prediction)
+                    let query = Self.buildSearchQuery(for: targetFiles)
                     if !query.isEmpty, populateSearchQuery(in: panel, query: query) {
                         appliedMode = .searchField
                     }
                 }
-            } else if let firstTag = prediction.tags.first {
+            case .categoryTag(let firstTag):
+                strategyDesc = "tag"
+                scopeFiles = prediction.matchedFiles
                 if selectSidebarLabel(in: panel, candidateLabels: prediction.tags) {
                     appliedMode = .sidebar
                 } else if autoSearch, populateSearchField(in: panel, tag: firstTag) {
@@ -819,16 +1232,33 @@ final class UploadPickerMonitor {
                 }
             }
 
+            if appliedMode == .searchField,
+               let commonRoot = UploadPrediction.singleContainingRoot(for: scopeFiles, roots: config.captureDirectoryURLs) {
+                try? await Task.sleep(for: .milliseconds(150))
+                if !Task.isCancelled, self.isRunning, self.handledPanelHash == panelHash, let livePanel = self.activePanel {
+                    _ = selectSearchScopeButton(in: livePanel, folderName: commonRoot.lastPathComponent)
+                }
+            }
+
+            let appliedDesc = appliedMode?.logName ?? "none"
+            let focusedCount = prediction.focusedMatches?.count ?? 0
+            Self.logger.info(
+                "OpenPanel decision source=\(prediction.source, privacy: .public) categories=\(cats, privacy: .public) confidence=\(conf, privacy: .public) matches=\(prediction.matchedFiles.count, privacy: .public) focused=\(focusedCount, privacy: .public) strategy=\(strategyDesc, privacy: .public) applied=\(appliedDesc, privacy: .public)"
+            )
+
             // Only show the quiet confirmation pill when Kondo actually filtered the dialog.
             guard let appliedMode else { return }
             self.activeFilterMode = appliedMode
             self.onPrediction?(prediction)
-            self.indicator.show(label: prediction.displayLabel, anchorFrame: frame)
+            let quickPicks = (strategyDesc == "tag" && prediction.matchedFiles.count >= 2)
+                ? Array(prediction.matchedFiles.prefix(3))
+                : []
+            self.indicator.show(label: prediction.displayLabel, quickPicks: quickPicks, anchorFrame: frame)
         }
     }
 
-    private static func buildSearchQuery(for prediction: UploadPrediction) -> String {
-        let matchedNames = prediction.matchedFiles.prefix(4).map { file -> String in
+    private static func buildSearchQuery(for files: [MatchedFile]) -> String {
+        let matchedNames = files.prefix(4).map { file -> String in
             let safeName = file.name.replacingOccurrences(of: "\"", with: " ")
             return "\"\(safeName)\""
         }

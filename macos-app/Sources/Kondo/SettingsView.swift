@@ -9,6 +9,7 @@ struct SettingsView: View {
         case downloads = "Downloads"
         case workspace = "Working Set"
         case cleanup = "Cleanup"
+        case actions = "Actions"
         case categories = "Categories"
         case uploads = "Uploads"
         case activity = "Activity"
@@ -19,6 +20,7 @@ struct SettingsView: View {
             case .downloads: "arrow.down.circle"
             case .workspace: "square.stack.3d.up"
             case .cleanup: "archivebox"
+            case .actions: "checklist"
             case .categories: "tag"
             case .uploads: "arrow.up.doc"
             case .activity: "clock.arrow.circlepath"
@@ -66,6 +68,7 @@ struct SettingsView: View {
                 case .downloads: downloads
                 case .workspace: WorkspaceControls(state: state)
                 case .cleanup: LifecycleControls(state: state)
+                case .actions: ActionControls(state: state)
                 case .categories: categories
                 case .uploads: uploads
                 case .activity: activity
@@ -133,11 +136,19 @@ struct SettingsView: View {
     private var general: some View {
         Form {
             Section("File search") {
-                Toggle("Use ⌥Space to find files", isOn: Binding(
+                Toggle("Use \(state.search.shortcut.displayLabel) to find files", isOn: Binding(
                     get: { state.search.enabled }, set: { state.search.setEnabled($0) }
                 ))
+                Picker("Shortcut", selection: Binding(
+                    get: { state.search.shortcut }, set: { state.search.setShortcut($0) }
+                )) {
+                    ForEach(SearchShortcut.allCases) { preset in
+                        Text(preset.displayLabel).tag(preset)
+                    }
+                }
+                .disabled(!state.search.enabled)
                 if state.search.enabled && !state.search.registered {
-                    Text("Shortcut unavailable. Turn it off and on to retry, or open search here.")
+                    Text("Shortcut unavailable. Pick another preset or open search here.")
                         .foregroundStyle(.secondary)
                 }
                 Button("Find a File…") { state.search.toggle(state: state) }

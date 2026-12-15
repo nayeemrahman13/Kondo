@@ -8,6 +8,7 @@ public struct OrganizationPlan: Codable, Equatable, Sendable {
     public let categoryDisplayName: String
     public let tags: [String]
     public let documentTypes: [DocumentType]
+    public let actions: [ActionObligation]
     public let isSensitive: Bool
     public let confidence: Double
     public let source: String
@@ -21,6 +22,7 @@ public struct OrganizationPlan: Codable, Equatable, Sendable {
         categoryDisplayName: String,
         tags: [String],
         documentTypes: [DocumentType] = [],
+        actions: [ActionObligation] = [],
         isSensitive: Bool,
         confidence: Double,
         source: String,
@@ -33,10 +35,27 @@ public struct OrganizationPlan: Codable, Equatable, Sendable {
         self.categoryDisplayName = categoryDisplayName
         self.tags = tags
         self.documentTypes = documentTypes
+        self.actions = actions
         self.isSensitive = isSensitive
         self.confidence = confidence
         self.source = source
         self.renamed = renamed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sourcePath = try container.decode(String.self, forKey: .sourcePath)
+        destinationPath = try container.decode(String.self, forKey: .destinationPath)
+        mode = try container.decode(OrganizationMode.self, forKey: .mode)
+        categoryId = try container.decode(String.self, forKey: .categoryId)
+        categoryDisplayName = try container.decode(String.self, forKey: .categoryDisplayName)
+        tags = try container.decode([String].self, forKey: .tags)
+        documentTypes = try container.decodeIfPresent([DocumentType].self, forKey: .documentTypes) ?? []
+        actions = try container.decodeIfPresent([ActionObligation].self, forKey: .actions) ?? []
+        isSensitive = try container.decode(Bool.self, forKey: .isSensitive)
+        confidence = try container.decode(Double.self, forKey: .confidence)
+        source = try container.decode(String.self, forKey: .source)
+        renamed = try container.decode(Bool.self, forKey: .renamed)
     }
 }
 
@@ -121,14 +140,14 @@ public struct FileOrganizer: Sendable {
         }
         let sortedProbs = probabilities.sorted { $0.value > $1.value }
         for (cid, prob) in sortedProbs {
+            if selectedCategoryIds.count >= config.maxTags {
+                break
+            }
             if cid == "other" || selectedCategoryIds.contains(cid) {
                 continue
             }
             if prob >= config.tagThreshold {
                 selectedCategoryIds.append(cid)
-            }
-            if selectedCategoryIds.count >= config.maxTags {
-                break
             }
         }
         if selectedCategoryIds.isEmpty {
@@ -171,6 +190,23 @@ public struct FileOrganizer: Sendable {
             fileName: evidence.fileName,
             textPreview: evidence.textPreview
         )
+        let modelDocAnswer = response.answers["document_type"]
+        let effectiveDocType: DocumentType? = if (modelDocAnswer?.confidence ?? 0) >= 0.75,
+            let predicted = modelDocAnswer?.choice.flatMap(DocumentType.init(rawValue:)) {
+            predicted
+        } else {
+            inferredDocTypes.first
+        }
+        let detectedActions = ActionObligation.detect(
+            from: response,
+            category: primaryCategory.id,
+            documentType: effectiveDocType
+        )
+        if config.tagActions {
+            for action in detectedActions where !tags.contains(action.displayName) {
+                tags.append(action.displayName)
+            }
+        }
 
         return OrganizationPlan(
             sourcePath: standardizedFile.path,
@@ -180,6 +216,7 @@ public struct FileOrganizer: Sendable {
             categoryDisplayName: primaryCategory.displayName,
             tags: tags,
             documentTypes: inferredDocTypes,
+            actions: detectedActions,
             isSensitive: isSensitive,
             confidence: primaryConfidence,
             source: "d1-2B",
@@ -189,13 +226,17 @@ public struct FileOrganizer: Sendable {
 
     static func classify(_ evidence: ExtractedEvidence, config: KondoConfig,
                          engine: any DecisionEngine) async throws -> SystemOneResponse {
-        let questions: [String: SystemOneQuestion] = [
+        let state = evidence.renderStateText()
+        let images = evidence.imageDataURL.map { [$0] } ?? []
+
+        // Pass 1: core 4-question classification kept isolated to prevent sibling drift on document_type/paid.
+        let coreQuestions: [String: SystemOneQuestion] = [
             "category": .choice(
                 instructions: "Choose the single best primary category for this downloaded file.",
                 criteria: config.categoryCriteria
             ),
             "is_sensitive": .noul(
-                instructions: "Does this file contain sensitive personal, financial, medical, tax, credential, or legal information?"
+                instructions: "Does this file contain sensitive personal, tax, banking, medical, credential, ID, or legal records (such as W-2, 1099, passport, driver's license, SSN, bank account/wire details, API keys, or signed contracts)? Answer no for routine purchase receipts, hotel/travel bills, or ordinary vendor invoices."
             ),
             "document_type": .choice(
                 instructions: "Identify the document itself from its content. Ignore types merely mentioned. Choose other if unclear.",
@@ -203,12 +244,49 @@ public struct FileOrganizer: Sendable {
             ),
             "paid": .noul(instructions: "Does this confirm a completed purchase payment, excluding refunds and unpaid invoices?"),
         ]
-        let images = evidence.imageDataURL.map { [$0] } ?? []
-        return try await engine.decide(
-            state: evidence.renderStateText(),
-            questions: questions,
+        let coreResponse = try await engine.decide(
+            state: state,
+            questions: coreQuestions,
             images: images
         )
+
+        let catAnswer = coreResponse.answers["category"]
+        if let catChoice = catAnswer?.choice,
+           (catAnswer?.confidence ?? 0.0) >= config.confidenceThreshold,
+           ActionObligation.nonActionCategories.contains(catChoice) {
+            return coreResponse
+        }
+
+        // Pass 2: isolated action/obligation pass (graceful fallback on non-cancellation error).
+        let actionQuestions: [String: SystemOneQuestion] = [
+            "needs_action": .noul(instructions: "Does this document still require action from the recipient, such as paying an unpaid bill or invoice, signing a contract or form, or responding before a deadline? Answer no for completed receipts, reference material, or informational documents."),
+            "obligation": .choice(
+                instructions: "If this document belongs to an active expense or tax workflow, choose the best workflow label; otherwise choose none.",
+                criteria: ActionObligation.workflowCriteria
+            ),
+        ]
+        do {
+            try Task.checkCancellation()
+            let actionResponse = try await engine.decide(
+                state: state,
+                questions: actionQuestions,
+                images: images
+            )
+            var merged = coreResponse.answers
+            for (key, value) in actionResponse.answers where merged[key] == nil {
+                merged[key] = value
+            }
+            let totalLatency: Double? = switch (coreResponse.latencyMs, actionResponse.latencyMs) {
+            case let (a?, b?): a + b
+            case let (a?, nil): a
+            case let (nil, b?): b
+            case (nil, nil): nil
+            }
+            return SystemOneResponse(answers: merged, latencyMs: totalLatency)
+        } catch {
+            if error is CancellationError || Task.isCancelled { throw CancellationError() }
+            return coreResponse
+        }
     }
 
     @discardableResult

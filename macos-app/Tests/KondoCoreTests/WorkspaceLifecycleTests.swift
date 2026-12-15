@@ -1,6 +1,9 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 @testable import KondoCore
 import Testing
+import UniformTypeIdentifiers
 
 private struct WorkspaceFixture {
     let root = FileCatalog.canonical(FileManager.default.temporaryDirectory)
@@ -111,7 +114,7 @@ private actor ReadyFiles {
 
 @Test(arguments: [
     (0.97, Optional(0.1), true, true),
-    (0.89, Optional(0.1), true, false),
+    (0.74, Optional(0.1), true, false),
     (0.99, Optional(0.8), true, false),
     (0.99, Optional(-0.2), true, false),
     (0.99, nil, true, false),
@@ -239,4 +242,124 @@ func liveLifecycleDecisionsOnSyntheticFiles() async throws {
         throw error
     }
     await engine.shutdown()
+}
+
+private func writeTinyPNG(at url: URL, ageHours: Double) throws {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+          let image = ctx.makeImage(),
+          let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    CGImageDestinationAddImage(dest, image, nil)
+    guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-ageHours * 3600)],
+                                          ofItemAtPath: url.path)
+}
+
+private struct FlexibleLifecycleModel: DecisionEngine {
+    let handler: @Sendable (String, [String: SystemOneQuestion], [String]) -> SystemOneResponse
+    func decide(state: String, questions: [String: SystemOneQuestion], images: [String]) async throws -> SystemOneResponse {
+        handler(state, questions, images)
+    }
+}
+
+@Test func lifecycleEphemeralScreenshotRequires48HoursAndNonSensitive() async throws {
+    let fixture = try WorkspaceFixture()
+    defer { fixture.remove() }
+
+    let oldShot = fixture.root.appendingPathComponent("Desktop/Screenshot 2026-12-01 at 10.00.00.png")
+    let recentShot = fixture.root.appendingPathComponent("Desktop/Screenshot 2026-12-13 at 10.00.00.png")
+    try writeTinyPNG(at: oldShot, ageHours: 72)
+    try writeTinyPNG(at: recentShot, ageHours: 30)
+
+    let catalog = FileCatalog(root: fixture.root.appendingPathComponent("Desktop", isDirectory: true))
+    let engine = FlexibleLifecycleModel { _, questions, _ in
+        #expect(questions["ephemeral_screenshot"] != nil)
+        #expect(questions.count == 5)
+        return SystemOneResponse(answers: [
+            "ephemeral_screenshot": .init(value: true, noul: 0.95),
+            "usefulness": .init(score: 0.5),
+        ])
+    }
+
+    let proposals = try await LifecycleReview.propose(files: await catalog.snapshot(), config: KondoConfig(), engine: engine)
+    #expect(proposals.map(\.url) == [oldShot])
+    #expect(proposals.first?.reason == .ephemeralScreenshot)
+
+    // High usefulness blocks suggestion
+    let usefulEngine = FlexibleLifecycleModel { _, _, _ in
+        SystemOneResponse(answers: [
+            "ephemeral_screenshot": .init(value: true, noul: 0.96),
+            "usefulness": .init(score: 3.0),
+        ])
+    }
+    #expect(try await LifecycleReview.propose(files: await catalog.snapshot(), config: KondoConfig(), engine: usefulEngine).isEmpty)
+}
+
+@Test func lifecycleDetectsExactDuplicatesAndContentRevisionsAcrossFolders() async throws {
+    let fixture = try WorkspaceFixture()
+    defer { fixture.remove() }
+
+    // 1. Exact byte duplicate across two different folders with completely different filenames
+    let dupBody = "Quarterly architecture specification document with exact duplicate content across folders."
+    let olderCopy = try fixture.file("Downloads/download (1).txt", text: dupBody, ageDays: 10)
+    let newerOriginal = try fixture.file("Work/Architecture_Spec_Final.txt", text: dupBody, ageDays: 2)
+
+    let roots = ["Downloads", "Work"].map { fixture.root.appendingPathComponent($0, isDirectory: true) }
+    let catalog = FileCatalog(root: roots[0], additionalRoots: [roots[1]])
+
+    let dupEngine = FlexibleLifecycleModel { state, _, _ in
+        let hasMatch = state.contains("Match signal: identical file bytes")
+        return SystemOneResponse(answers: [
+            "superseded": .init(value: hasMatch, noul: hasMatch ? 0.96 : 0.05),
+            "usefulness": .init(score: 0.4),
+        ])
+    }
+
+    let dupProposals = try await LifecycleReview.propose(files: await catalog.snapshot(), config: KondoConfig(), engine: dupEngine)
+    #expect(dupProposals.count == 1)
+    #expect(dupProposals.first?.url == olderCopy)
+    #expect(dupProposals.first?.reason == .duplicate)
+    #expect(dupProposals.first?.replacementURL == newerOriginal)
+
+    // Archiving validates the kept copy still exists and hasn't changed
+    let ledger = try Ledger(databaseURL: fixture.root.appendingPathComponent(".ledger/dup.sqlite"))
+    let op = try await ledger.archive(try #require(dupProposals.first), batchID: UUID())
+    #expect(op.mode == "archive")
+    #expect(FileManager.default.fileExists(atPath: newerOriginal.path))
+
+    // 2. Renamed content revision (different filenames, overlapping content)
+    let fixture2 = try WorkspaceFixture()
+    defer { fixture2.remove() }
+    let oldResume = try fixture2.file("Downloads/Resume_Old.txt",
+        text: "Alex Rivera Staff Backend Engineer Swift Rust distributed systems storage platform telemetry metrics", ageDays: 20)
+    let newResume = try fixture2.file("Work/CV_Backend_2026.txt",
+        text: "Alex Rivera Staff Backend Engineer Swift Rust distributed systems storage platform telemetry metrics 2026 leadership", ageDays: 2)
+
+    let roots2 = ["Downloads", "Work"].map { fixture2.root.appendingPathComponent($0, isDirectory: true) }
+    let catalog2 = FileCatalog(root: roots2[0], additionalRoots: [roots2[1]])
+    let revEngine = FlexibleLifecycleModel { state, _, _ in
+        let matched = state.contains("Match signal: matching document content") && state.contains("2026 leadership")
+        return SystemOneResponse(answers: [
+            "superseded": .init(value: matched, noul: matched ? 0.94 : 0.05),
+            "usefulness": .init(score: 0.4),
+        ])
+    }
+
+    let revProposals = try await LifecycleReview.propose(files: await catalog2.snapshot(), config: KondoConfig(), engine: revEngine)
+    #expect(revProposals.map(\.url) == [oldResume])
+    #expect(revProposals.first?.reason == .superseded)
+    #expect(revProposals.first?.replacementURL == newResume)
+}
+
+@Test func lifecycleValidityDateSupportsNamedMonthsAndRejectsAmbiguousNumeric() throws {
+    let now = try #require(ISO8601DateFormatter().date(from: "2026-12-13T12:00:00Z"))
+    #expect(LifecycleReview.hasPastValidityDate("Valid until: Oct 14, 2026", now: now))
+    #expect(LifecycleReview.hasPastValidityDate("Departure: 14 October 2026", now: now))
+    #expect(!LifecycleReview.hasPastValidityDate("Valid until: Dec 10, 2026", now: now))
+    #expect(!LifecycleReview.hasPastValidityDate("Event date: Jan 15, 2027", now: now))
+    #expect(!LifecycleReview.hasPastValidityDate("Expires: 03/04/2025", now: now))
 }

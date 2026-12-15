@@ -161,6 +161,44 @@ public enum FileExtractor {
         )
     }
 
+    /// Fast text-only preview without Vision OCR or image rendering, suitable for interactive reranking and overlap checks.
+    public static func quickTextPreview(from url: URL, maxChars: Int = 450) -> String {
+        let limit = min(max(0, maxChars), 100_000)
+        guard limit > 0 else { return "" }
+        let standardized = url.standardizedFileURL
+        let ext = standardized.pathExtension.lowercased()
+        let headerBytes = readPrefixBytes(at: standardized, maxBytes: 32)
+        let mimeType = detectMimeType(url: standardized, ext: ext, header: headerBytes)
+
+        if ext == "pdf" || mimeType == "application/pdf" {
+            guard let doc = PDFDocument(url: standardized) else { return "" }
+            var chunks: [String] = []
+            for idx in 0..<min(doc.pageCount, 2) {
+                if let pageText = doc.page(at: idx)?.string {
+                    let cleaned = pageText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cleaned.isEmpty { chunks.append(cleaned) }
+                }
+            }
+            return truncate(chunks.joined(separator: "\n"), maxChars: limit)
+        }
+        if FileExtensionSets.provisioningProfiles.contains(ext) {
+            return extractProvisioningProfile(at: standardized, maxTextChars: limit)
+        }
+        if ext == "plist" {
+            return extractPropertyList(at: standardized, maxTextChars: limit)
+        }
+        if ext == "docx" {
+            if let xml = runUnzip(arguments: ["-p", standardized.path, "word/document.xml"]) {
+                return truncate(stripXMLTags(xml), maxChars: limit)
+            }
+            return ""
+        }
+        if FileExtensionSets.text.contains(ext) || mimeType.hasPrefix("text/") {
+            return readUTF8Preview(at: standardized, maxChars: limit)
+        }
+        return ""
+    }
+
     // MARK: - Magic Bytes & Xattrs
 
     private static func readPrefixBytes(at url: URL, maxBytes: Int) -> Data {

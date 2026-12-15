@@ -20,6 +20,7 @@ public struct DocumentProfile: Codable, Sendable, Equatable {
     public let type: DocumentType?
     public let sensitive: Bool
     public let paymentProbability: Double?
+    public let actions: [ActionObligation]
     let response: SystemOneResponse
     let contentHash: Data
     private let terms: Set<UInt64>
@@ -42,8 +43,22 @@ public struct DocumentProfile: Codable, Sendable, Equatable {
         }
         sensitive = response.answers["is_sensitive"]?.isAffirmative == true
         paymentProbability = response.answers["paid"]?.noul
+        actions = ActionObligation.detect(from: response, category: category, documentType: type)
         let words = Self.words(text)
         terms = sensitive || category == "dev_config" ? [] : Set(words.prefix(256).map(Self.digest))
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        category = try container.decode(String.self, forKey: .category)
+        confidence = try container.decode(Double.self, forKey: .confidence)
+        type = try container.decodeIfPresent(DocumentType.self, forKey: .type)
+        sensitive = try container.decode(Bool.self, forKey: .sensitive)
+        paymentProbability = try container.decodeIfPresent(Double.self, forKey: .paymentProbability)
+        actions = try container.decodeIfPresent([ActionObligation].self, forKey: .actions) ?? []
+        response = try container.decode(SystemOneResponse.self, forKey: .response)
+        contentHash = try container.decode(Data.self, forKey: .contentHash)
+        terms = try container.decode(Set<UInt64>.self, forKey: .terms)
     }
 
     private static func words(_ text: String) -> [String] {
@@ -59,6 +74,14 @@ public struct DocumentProfile: Codable, Sendable, Equatable {
 
     static func tokens(_ text: String) -> Set<UInt64> { Set(words(text).map(digest)) }
     func overlap(_ query: Set<UInt64>) -> Int { query.intersection(terms).count }
+
+    public func jaccardOverlap(with other: DocumentProfile) -> Double {
+        guard !terms.isEmpty, !other.terms.isEmpty else { return 0 }
+        let shared = terms.intersection(other.terms).count
+        guard shared > 0 else { return 0 }
+        let union = terms.union(other.terms).count
+        return union > 0 ? Double(shared) / Double(union) : 0
+    }
 
     static let typeCriteria = Dictionary(uniqueKeysWithValues: DocumentType.allCases.map {
         ($0.rawValue, $0.description)
@@ -76,7 +99,7 @@ struct DocumentIndex {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let criteria = (try? encoder.encode(config.categoryCriteria)) ?? Data()
-        let schema = "v2-sorted|\(ModelSpec.modelFile.fileName)|\(config.maxTextChars)|\(config.maxImageEdge)|\(config.confidenceThreshold)"
+        let schema = "v5-sensitive-clean|\(ModelSpec.modelFile.fileName)|\(config.maxTextChars)|\(config.maxImageEdge)|\(config.confidenceThreshold)"
         namespace = SHA256.hash(data: Data(schema.utf8) + criteria).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 

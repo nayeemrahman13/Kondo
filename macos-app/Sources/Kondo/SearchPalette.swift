@@ -40,9 +40,23 @@ struct SearchPalette: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(model.results) { file in
-                                row(file).id(file.id)
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            if model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.attentionFiles.isEmpty {
+                                sectionHeader("Needs Attention")
+                                ForEach(model.attentionFiles) { file in
+                                    row(file).id(file.id)
+                                }
+                                if !model.recentFiles.isEmpty {
+                                    sectionHeader("Recent Files")
+                                        .padding(.top, 6)
+                                    ForEach(model.recentFiles) { file in
+                                        row(file).id(file.id)
+                                    }
+                                }
+                            } else {
+                                ForEach(model.results) { file in
+                                    row(file).id(file.id)
+                                }
                             }
                         }
                         .padding(8)
@@ -59,6 +73,9 @@ struct SearchPalette: View {
                     .lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Group {
+                    if let selected = model.selected, model.activeAttentionObligation(for: selected) != nil {
+                        Button("⌘D  Done") { model.markSelectedDone() }
+                    }
                     Button(model.previewing ? "Esc  Back" : model.navigating || model.query.isEmpty ? "Space  Preview" : "⌘Y  Preview") { model.preview() }
                     Button("⌘↩  Show in Finder") { model.open(reveal: true) }
                     Button("↩  Open") { model.open(reveal: false) }
@@ -83,8 +100,17 @@ struct SearchPalette: View {
         .onDisappear { model.stop() }
     }
 
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+    }
+
     private func row(_ file: CatalogFile) -> some View {
         let selected = model.selection == file.id
+        let attention = model.activeAttentionObligation(for: file)
         return HStack(spacing: 12) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: file.id))
                 .resizable().frame(width: 30, height: 30)
@@ -93,11 +119,23 @@ struct SearchPalette: View {
                 Text(file.name).font(.body.weight(.medium)).truncationMode(.middle)
                 let folder = file.url.deletingLastPathComponent().lastPathComponent
                 let type = file.profile?.type?.displayName
-                let details = [folder] + [type].compactMap { $0 } + file.tags.filter { $0 != type }
+                let pillLabel = attention?.displayName
+                let actionLabels = (file.profile?.actions.map(\.displayName) ?? []).filter { $0 != pillLabel }
+                let extraTags = file.tags.filter { $0 != type && $0 != pillLabel && !actionLabels.contains($0) }
+                let details = [folder] + [type].compactMap { $0 } + actionLabels + extraTags
                 Text(details.joined(separator: " · "))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
+            if let attention {
+                let badgeColor: Color = attention == .needsAction ? .orange : .green
+                Text(attention.displayName)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(badgeColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(badgeColor.opacity(0.14), in: Capsule(style: .continuous))
+            }
             Text(file.modified, style: .date).font(.callout).foregroundStyle(.secondary)
         }
         .lineLimit(1)

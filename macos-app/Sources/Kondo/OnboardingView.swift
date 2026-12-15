@@ -20,7 +20,7 @@ struct OnboardingView: View {
         switch step {
         case 0: "Choose how Kondo organizes new downloads. With Finder Tags, your files stay where they are."
         case 1: "When a site asks for a résumé, Kondo can narrow the list to résumés. Choose Clear to see all files again. This step is optional."
-        default: "Kondo classifies files locally. You can also download the model later in Settings."
+        default: "Powered by Liquid AI’s d1-2B on-device decision model. Everything runs locally on this Mac—you can also download the model later in Settings."
         }
     }
 

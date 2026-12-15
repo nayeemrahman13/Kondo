@@ -264,7 +264,7 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
         Issue.record("Engine should not be called for Tier 0 installer")
         return SystemOneResponse(answers: [:])
     }
-    let tagConfig = KondoConfig(watchDirectoryPath: dir.path, mode: .tags)
+    let tagConfig = KondoConfig(watchDirectoryPath: dir.path, mode: .tags, maxTags: 3)
     let organizer = FileOrganizer(config: tagConfig)
     let dmgPlan = try await organizer.plan(for: dmgURL, in: dir, engine: unusedEngine)
     #expect(dmgPlan.categoryId == "installers")
@@ -494,6 +494,12 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
                 return SystemOneResponse(answers: [
                     "category": .init(choice: "screenshots", confidence: 0.99),
                     "is_sensitive": .init(confidence: 0.98, value: sensitive)
+                ])
+            }
+            if questions["needs_action"] != nil {
+                return SystemOneResponse(answers: [
+                    "needs_action": .init(value: false, noul: 0.05),
+                    "obligation": .init(choice: "none", confidence: 0.95),
                 ])
             }
             #expect(allowed)

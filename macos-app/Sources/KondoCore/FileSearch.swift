@@ -5,6 +5,7 @@ public struct FileSearch: Sendable {
     private let interval: DateInterval?
     private let extensions: Set<String>
     private let phrase: String
+    private let actionFilter: ActionObligation?
 
     private static func normalize(_ text: String) -> String {
         text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
@@ -12,7 +13,9 @@ public struct FileSearch: Sendable {
     }
 
     public init(_ query: String, now: Date = Date(), calendar: Calendar = .current) {
-        var text = " " + Self.normalize(query) + " "
+        let normalized = Self.normalize(query)
+        actionFilter = ActionObligation.inferFromQuery(normalized)
+        var text = " " + normalized + " "
         var range: DateInterval?
         for (label, unit, offset) in [
             ("last month", Calendar.Component.month, -1), ("this month", .month, 0),
@@ -45,7 +48,13 @@ public struct FileSearch: Sendable {
         extensions = types
     }
 
-    public func results(in files: [CatalogFile], contentHits: Set<String> = [], intent: DocumentIntent? = nil, limit: Int = 40) -> [CatalogFile] {
+    public func results(
+        in files: [CatalogFile],
+        contentHits: Set<String> = [],
+        intent: DocumentIntent? = nil,
+        rerankScores: [String: Double] = [:],
+        limit: Int = 40
+    ) -> [CatalogFile] {
         let tokens = terms.map(DocumentProfile.tokens)
         var ranked: [(file: CatalogFile, score: Int)] = []
         for file in files {
@@ -56,7 +65,8 @@ public struct FileSearch: Sendable {
             if !terms.isEmpty {
                 let name = Self.normalize(file.name)
                 let parent = file.url.deletingLastPathComponent().lastPathComponent
-                let descriptors = [parent, file.profile?.type?.displayName ?? "", file.profile?.category ?? ""]
+                let actionNames = file.profile?.actions.map(\.displayName) ?? []
+                let descriptors = [parent, file.profile?.type?.displayName ?? "", file.profile?.category ?? ""] + actionNames
                 let labels = Self.normalize((file.tags + file.keywords + descriptors).joined(separator: " "))
                 var matched = 0
                 for (i, word) in terms.enumerated() {
@@ -72,12 +82,17 @@ public struct FileSearch: Sendable {
                     matched += 1
                 }
                 let semantic = file.profile.flatMap { intent?.score($0) } ?? 0
+                let actionMatch = actionFilter.map { file.profile?.actions.contains($0) == true } ?? false
                 let exact = matched == terms.count
-                guard exact || contentHits.contains(file.id) || semantic > 0 else { continue }
+                guard exact || contentHits.contains(file.id) || semantic > 0 || actionMatch else { continue }
                 if name.hasPrefix(phrase) { score += 12 }
                 if exact { score += 8 }
                 if contentHits.contains(file.id) { score += 5 }
+                if actionMatch { score += 6 }
                 score += semantic
+            }
+            if let rerank = rerankScores[file.id], rerank.isFinite {
+                score += Int((rerank * 12.0).rounded())
             }
             ranked.append((file, score))
         }

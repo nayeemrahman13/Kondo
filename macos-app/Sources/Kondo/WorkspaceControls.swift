@@ -93,7 +93,7 @@ struct LifecycleControls: View {
                         state.saveConfig()
                     }
                 ))
-                Text("On-device checks look for old one-time installers or exports, replaced revisions, and expired passes or coupons. Checks cover up to 20 files at a time while Kondo is running. Nothing is moved without your approval.")
+                Text("On-device checks look for old one-time installers or exports, exact duplicates and newer revisions across your working set, expired passes or coupons, and ephemeral screenshots older than 48 hours. Checks cover up to 20 files at a time while Kondo is running. Nothing is moved without your approval.")
                     .font(.callout).foregroundStyle(.secondary)
                 HStack {
                     Button("Review Now") { state.reviewLifecycle() }
@@ -110,50 +110,95 @@ struct LifecycleControls: View {
             } header: {
                 Text("Review, never auto-delete")
             }
-            Section("Archive suggestions") {
-                if state.lifecycleProposals.isEmpty {
+            if state.lifecycleProposals.isEmpty {
+                Section("Archive suggestions") {
                     Text("No suggestions to review.").foregroundStyle(.secondary)
                 }
-                ForEach(state.lifecycleProposals) { proposal in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Toggle(isOn: Binding(
-                            get: { state.lifecycleSelection.contains(proposal.id) },
-                            set: {
-                                if $0 { state.lifecycleSelection.insert(proposal.id) }
-                                else { state.lifecycleSelection.remove(proposal.id) }
+            } else {
+                ForEach(Self.reasonOrder, id: \.self) { reason in
+                    let group = state.lifecycleProposals.filter { $0.reason == reason }
+                    if !group.isEmpty {
+                        let groupIDs = Set(group.map(\.id))
+                        let allSelected = groupIDs.isSubset(of: state.lifecycleSelection)
+                        Section {
+                            ForEach(group) { proposal in
+                                proposalRow(proposal)
                             }
-                        )) {
-                            Text(proposal.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                            Text(proposal.reason.rawValue).font(.callout).foregroundStyle(.secondary)
-                        }
-                        .toggleStyle(.checkbox)
-                        Text(proposal.url.deletingLastPathComponent().path)
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        if let newer = proposal.replacementURL {
-                            Text("Replacement: \(newer.lastPathComponent)")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        HStack {
-                            Button("Reveal") { NSWorkspace.shared.activateFileViewerSelecting([proposal.url]) }
-                            Button("Keep") {
-                                state.lifecycleSelection.remove(proposal.id)
-                                state.lifecycleProposals.removeAll { $0.id == proposal.id }
+                        } header: {
+                            HStack {
+                                Text("\(Self.reasonTitle(reason)) (\(group.count))")
+                                Spacer()
+                                Button(allSelected ? "Deselect" : "Select All") {
+                                    if allSelected {
+                                        state.lifecycleSelection.subtract(groupIDs)
+                                    } else {
+                                        state.lifecycleSelection.formUnion(groupIDs)
+                                    }
+                                }
+                                .buttonStyle(.link)
+                                .font(.caption)
                             }
-                        }.buttonStyle(.link)
+                        }
+                        .disabled(state.isArchiving)
                     }
                 }
-                Button("Archive Selected (\(state.lifecycleSelection.count))…") { confirmingArchive = true }
-                    .disabled(state.lifecycleSelection.isEmpty || state.isArchiving || state.lifecycleTask != nil)
-                Text("Moves selected files into .Kondo Archive beside each original, grouped by batch. No files are deleted. Reveal archives or undo each move in Activity.")
-                    .font(.callout).foregroundStyle(.secondary)
+                Section {
+                    Button("Archive Selected (\(state.lifecycleSelection.count))…") { confirmingArchive = true }
+                        .disabled(state.lifecycleSelection.isEmpty || state.isArchiving || state.lifecycleTask != nil)
+                    Text("Moves selected files into .Kondo Archive beside each original, grouped by batch. No files are deleted. Reveal archives or undo each move in Activity.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                .disabled(state.isArchiving)
             }
-            .disabled(state.isArchiving)
         }
         .confirmationDialog("Archive \(AppState.count(state.lifecycleSelection.count, "selected file"))?", isPresented: $confirmingArchive) {
             Button("Archive Selected Files") { state.archiveSelectedProposals() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Files will move out of your active working set. You can restore their original locations from Activity.")
+        }
+    }
+
+    private static let reasonOrder: [LifecycleReason] = [
+        .duplicate, .expired, .superseded, .ephemeralScreenshot, .oneTime,
+    ]
+
+    private static func reasonTitle(_ reason: LifecycleReason) -> String {
+        switch reason {
+        case .duplicate: "Exact Duplicates"
+        case .expired: "Expired Passes & Coupons"
+        case .superseded: "Superseded Revisions"
+        case .ephemeralScreenshot: "Ephemeral Screenshots"
+        case .oneTime: "One-Time Installers & Exports"
+        }
+    }
+
+    private func proposalRow(_ proposal: LifecycleProposal) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Toggle(isOn: Binding(
+                get: { state.lifecycleSelection.contains(proposal.id) },
+                set: {
+                    if $0 { state.lifecycleSelection.insert(proposal.id) }
+                    else { state.lifecycleSelection.remove(proposal.id) }
+                }
+            )) {
+                Text(proposal.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                Text(proposal.reason.rawValue).font(.callout).foregroundStyle(.secondary)
+            }
+            .toggleStyle(.checkbox)
+            Text(proposal.url.deletingLastPathComponent().path)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            if let newer = proposal.replacementURL {
+                Text("\(proposal.reason == .duplicate ? "Duplicate of" : "Replacement"): \(newer.lastPathComponent)")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Reveal") { NSWorkspace.shared.activateFileViewerSelecting([proposal.url]) }
+                Button("Keep") {
+                    state.lifecycleSelection.remove(proposal.id)
+                    state.lifecycleProposals.removeAll { $0.id == proposal.id }
+                }
+            }.buttonStyle(.link)
         }
     }
 }
