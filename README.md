@@ -41,11 +41,27 @@ swift test
 ./scripts/build-app.sh --dmg
 ```
 
+### Screenshot names on macOS
+
+In **Settings → Categories**, turn on **Screenshots**. In Finder Tags mode, also enable **Allow renaming in Finder Tags mode**. This applies to generic filenames in the watched folder. Desktop captures are indexed for search but are not renamed.
+
+Kondo uses Apple Vision Accurate for captures recognized by macOS metadata or a standard screenshot filename. The local d1 model chooses a naming strategy and selects visible text, such as the author and topic of a post or the site and page heading. For photos and memes it can choose from a small set of visual labels. If the model flags sensitive content, cannot identify a clear subject, or cannot finish naming, Kondo keeps the original name. Normal tagging and folder rules still apply.
+
+### Working set and cleanup
+
+In **Settings → Working Set**, Kondo can also watch your Desktop (the default macOS screenshot location), `~/Downloads` for AirDrop arrivals, and any working folders you add. All of these folders share one local index for search and upload matching. Kondo indexes files at each folder's top level and one level below. It does not tag, rename, or move files outside your primary watched folder.
+
+In **Settings → Cleanup**, turn on **Suggest archive batches daily** to have the local d1 model review up to 20 files at a time. It looks for old one-time installers or exports, exact duplicates and content-level newer revisions across your working set, passes or coupons that expired at least 8 days ago according to an explicit date, and ephemeral screenshots older than 48 hours. A file is suggested only when the model is confident and also rates the file's usefulness as low. Nothing moves until you select suggestions and confirm. Approved files move into a `.Kondo Archive/<batch>` folder beside the original. Nothing is deleted. Each move is recorded in the ledger, and **Activity** offers **Undo** for one file or **Undo Batch** for the whole batch. Undo refuses to overwrite a file that now sits at the original path, or to restore an archived file that was edited after archiving.
+
+### Action & obligation triage
+
+When Kondo classifies or indexes files, the local d1 model also flags **Needs Action** (unpaid bills, unsigned contracts, open deadlines), **Ready to Expense** (reimbursable receipts), and **Tax Relevant** (W-2, 1099, 1040, deductible receipts) documents. Review active items in **Settings → Actions** (with **Mark Done** per file revision), search for them in the file finder, or optionally apply matching Finder tags in Downloads via **Settings → Downloads → Tag action & obligation files**.
+
 ### Find a file from anywhere
 
-After setup, press **Option–Space** or choose **Find a File…** in the Kondo menu. General settings has a shortcut toggle and a button that also works if another app uses the shortcut.
+After setup, press **Control–Option–K** (`⌃⌥K`) or choose **Find a File…** in the Kondo menu. General settings lets you toggle the shortcut or pick another preset (`⌃⌥K`, `⌃⌥F`, `⌥⇧Space`, `⌃⇧Space`).
 
-Start typing a filename, tag, folder, or a phrase like “Stripe invoices last month”. The palette searches the watched folder and its immediate subfolders, including locally indexed Spotlight text where available. Date filters use modification time. The list shows up to 40 matches. An empty query shows recent files.
+Start typing a filename, tag, folder, action (`needs action`, `ready to expense`, `tax`), or a phrase like “Stripe invoices last month”. The palette searches the watched folder and its immediate subfolders, including locally indexed Spotlight text where available, and uses a single-pass on-device d1 reranker when multiple candidates compete (in both Search and the Upload Picker). Date filters use modification time. The list shows up to 40 matches. An empty query shows recent files.
 
 Use ↑ and ↓ to select, Return to open, Command–Return to reveal in Finder, and Command–Y to preview. Space previews after navigating with the arrow keys. Escape exits preview or closes search. No Accessibility permission is required for the shortcut.
 

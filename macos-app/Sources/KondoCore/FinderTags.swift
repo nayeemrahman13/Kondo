@@ -90,6 +90,25 @@ public enum FinderTags {
         return existingEntries
     }
 
+    @discardableResult
+    public static func removeTags(_ tags: [String], from url: URL) throws -> [String] {
+        let toRemove = Set(
+            tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
+        let existingEntries = readRawEntries(at: url)
+        guard !toRemove.isEmpty, !existingEntries.isEmpty else { return existingEntries }
+
+        let remaining = existingEntries.filter { entry in
+            let name = entry.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+            return !toRemove.contains(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+        if remaining.count != existingEntries.count {
+            try writeRawEntries(remaining, to: url)
+        }
+        return remaining
+    }
+
     public static func restoreRawEntries(_ previousEntries: [String], to url: URL) throws {
         try writeRawEntries(previousEntries, to: url)
     }

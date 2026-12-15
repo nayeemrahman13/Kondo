@@ -264,7 +264,7 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
         Issue.record("Engine should not be called for Tier 0 installer")
         return SystemOneResponse(answers: [:])
     }
-    let tagConfig = KondoConfig(watchDirectoryPath: dir.path, mode: .tags)
+    let tagConfig = KondoConfig(watchDirectoryPath: dir.path, mode: .tags, maxTags: 3)
     let organizer = FileOrganizer(config: tagConfig)
     let dmgPlan = try await organizer.plan(for: dmgURL, in: dir, engine: unusedEngine)
     #expect(dmgPlan.categoryId == "installers")
@@ -477,4 +477,42 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
     )
     #expect(incomePred.displayLabel == "Proof of Income")
     #expect(incomePred.matchedFiles.isEmpty)
+}
+
+@Test func screenshotRenameRespectsConsentAndPrivacy() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("Screenshot 2026-12-12.jpg")
+    try createSampleJPEGWithEXIF(at: file)
+    for (enabled, categoryEnabled, sensitive) in [(false,true,false), (true,false,false), (true,true,true), (true,true,false)] {
+        var config = KondoConfig(renameInTagMode: enabled)
+        let index = try #require(config.categories.firstIndex { $0.id == "screenshots" })
+        config.categories[index].allowRename = categoryEnabled
+        let allowed = enabled && categoryEnabled && !sensitive
+        let engine = MockDecisionEngine { _, questions, _ in
+            if questions["category"] != nil {
+                return SystemOneResponse(answers: [
+                    "category": .init(choice: "screenshots", confidence: 0.99),
+                    "is_sensitive": .init(confidence: 0.98, value: sensitive)
+                ])
+            }
+            if questions["needs_action"] != nil {
+                return SystemOneResponse(answers: [
+                    "needs_action": .init(value: false, noul: 0.05),
+                    "obligation": .init(choice: "none", confidence: 0.95),
+                ])
+            }
+            #expect(allowed)
+            return SystemOneResponse(answers: [
+                "route": .init(choice: "visual", confidence: 0.98),
+                "private": .init(confidence: 0.98, value: false),
+                "subject": .init(choice: "cat", confidence: 0.98)
+            ])
+        }
+        let plan = try await FileOrganizer(config: config).plan(for: file, in: dir, engine: engine)
+        #expect(plan.renamed == allowed)
+        #expect(plan.tags.contains("Screenshots"))
+        #expect(plan.tags.contains("Sensitive") == sensitive)
+        #expect(URL(fileURLWithPath: plan.destinationPath).lastPathComponent == (allowed ? "Cat.jpg" : file.lastPathComponent))
+    }
 }

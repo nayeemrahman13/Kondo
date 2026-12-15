@@ -226,7 +226,39 @@ public enum FileExtensionSets {
     ]
 }
 
+public struct WorkspaceSettings: Codable, Equatable, Sendable {
+    public var includeDesktop = true
+    public var includeAirDropDownloads = true
+    public var workingFolderPaths: [String] = []
+    public var lifecycleEnabled = false
+
+    public init() {}
+}
+
 public struct KondoConfig: Codable, Equatable, Sendable {
+    public var workspace: WorkspaceSettings?
+    public var workspaceSettings: WorkspaceSettings {
+        get { workspace ?? WorkspaceSettings() }
+        set { workspace = newValue }
+    }
+
+    public var captureDirectoryURLs: [URL] {
+        var urls = [watchDirectoryURL]
+        if workspaceSettings.includeDesktop {
+            urls.append(URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop", isDirectory: true))
+        }
+        if workspaceSettings.includeAirDropDownloads {
+            urls.append(URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads", isDirectory: true))
+        }
+        urls += workspaceSettings.workingFolderPaths.map {
+            URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        var seen = Set<String>()
+        return urls.map(\.standardizedFileURL).filter {
+            seen.insert($0.resolvingSymlinksInPath().path).inserted
+        }
+    }
+
     public var watchDirectoryPath: String
     public var mode: OrganizationMode
     public var confidenceThreshold: Double
@@ -234,6 +266,7 @@ public struct KondoConfig: Codable, Equatable, Sendable {
     public var maxTags: Int
     public var renameInTagMode: Bool
     public var tagSensitive: Bool
+    public var tagActions: Bool
     public var sensitiveThreshold: Double
     public var gracePeriodSeconds: Double
     public var stabilizeSeconds: Double
@@ -253,9 +286,10 @@ public struct KondoConfig: Codable, Equatable, Sendable {
         mode: OrganizationMode = .tags,
         confidenceThreshold: Double = 0.75,
         tagThreshold: Double = 0.55,
-        maxTags: Int = 3,
+        maxTags: Int = 1,
         renameInTagMode: Bool = false,
         tagSensitive: Bool = true,
+        tagActions: Bool = false,
         sensitiveThreshold: Double = 0.70,
         gracePeriodSeconds: Double = 15.0,
         stabilizeSeconds: Double = 2.0,
@@ -277,6 +311,7 @@ public struct KondoConfig: Codable, Equatable, Sendable {
         self.maxTags = maxTags
         self.renameInTagMode = renameInTagMode
         self.tagSensitive = tagSensitive
+        self.tagActions = tagActions
         self.sensitiveThreshold = sensitiveThreshold
         self.gracePeriodSeconds = gracePeriodSeconds
         self.stabilizeSeconds = stabilizeSeconds
@@ -290,6 +325,33 @@ public struct KondoConfig: Codable, Equatable, Sendable {
         self.launchAtLogin = launchAtLogin
         self.onboardingCompleted = onboardingCompleted
         self.categories = categories
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = KondoConfig()
+        workspace = try container.decodeIfPresent(WorkspaceSettings.self, forKey: .workspace)
+        watchDirectoryPath = try container.decodeIfPresent(String.self, forKey: .watchDirectoryPath) ?? defaults.watchDirectoryPath
+        mode = try container.decodeIfPresent(OrganizationMode.self, forKey: .mode) ?? defaults.mode
+        confidenceThreshold = try container.decodeIfPresent(Double.self, forKey: .confidenceThreshold) ?? defaults.confidenceThreshold
+        tagThreshold = try container.decodeIfPresent(Double.self, forKey: .tagThreshold) ?? defaults.tagThreshold
+        maxTags = try container.decodeIfPresent(Int.self, forKey: .maxTags) ?? defaults.maxTags
+        renameInTagMode = try container.decodeIfPresent(Bool.self, forKey: .renameInTagMode) ?? defaults.renameInTagMode
+        tagSensitive = try container.decodeIfPresent(Bool.self, forKey: .tagSensitive) ?? defaults.tagSensitive
+        tagActions = try container.decodeIfPresent(Bool.self, forKey: .tagActions) ?? defaults.tagActions
+        sensitiveThreshold = try container.decodeIfPresent(Double.self, forKey: .sensitiveThreshold) ?? defaults.sensitiveThreshold
+        gracePeriodSeconds = try container.decodeIfPresent(Double.self, forKey: .gracePeriodSeconds) ?? defaults.gracePeriodSeconds
+        stabilizeSeconds = try container.decodeIfPresent(Double.self, forKey: .stabilizeSeconds) ?? defaults.stabilizeSeconds
+        maxTextChars = try container.decodeIfPresent(Int.self, forKey: .maxTextChars) ?? defaults.maxTextChars
+        maxImageEdge = try container.decodeIfPresent(Int.self, forKey: .maxImageEdge) ?? defaults.maxImageEdge
+        moveReview = try container.decodeIfPresent(Bool.self, forKey: .moveReview) ?? defaults.moveReview
+        uploadHelperEnabled = try container.decodeIfPresent(Bool.self, forKey: .uploadHelperEnabled) ?? defaults.uploadHelperEnabled
+        autoFilterOpenPanel = try container.decodeIfPresent(Bool.self, forKey: .autoFilterOpenPanel) ?? defaults.autoFilterOpenPanel
+        autoSearchOpenPanel = try container.decodeIfPresent(Bool.self, forKey: .autoSearchOpenPanel) ?? defaults.autoSearchOpenPanel
+        showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? defaults.showMenuBarIcon
+        launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin
+        onboardingCompleted = try container.decodeIfPresent(Bool.self, forKey: .onboardingCompleted) ?? defaults.onboardingCompleted
+        categories = try container.decodeIfPresent([CategorySpec].self, forKey: .categories) ?? defaults.categories
     }
 
     public var watchDirectoryURL: URL {
@@ -332,6 +394,9 @@ public struct KondoConfig: Codable, Equatable, Sendable {
         }
         if map["Sensitive"] == nil {
             map["Sensitive"] = .red
+        }
+        for obligation in ActionObligation.allCases where map[obligation.displayName] == nil {
+            map[obligation.displayName] = obligation.tagColor
         }
         return map
     }

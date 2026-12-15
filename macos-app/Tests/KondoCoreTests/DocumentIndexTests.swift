@@ -5,14 +5,20 @@ import Testing
 private actor IndexModel: DecisionEngine {
     var calls = 0
     func decide(state: String, questions: [String: SystemOneQuestion], images: [String]) async throws -> SystemOneResponse {
-        calls += 1
         #expect(state.contains("Cedar"))
-        #expect(questions["document_type"] != nil)
+        if questions["document_type"] != nil {
+            calls += 1
+            return SystemOneResponse(answers: [
+                "category": .init(choice: "receipts", confidence: 0.95),
+                "document_type": .init(choice: "receipt", confidence: 0.92),
+                "paid": .init(noul: 0.98),
+                "is_sensitive": .init(noul: state.contains("private") ? 0.99 : 0.02)
+            ])
+        }
+        #expect(questions["needs_action"] != nil)
         return SystemOneResponse(answers: [
-            "category": .init(choice: "receipts", confidence: 0.95),
-            "document_type": .init(choice: "receipt", confidence: 0.92),
-            "paid": .init(noul: 0.98),
-            "is_sensitive": .init(noul: state.contains("private") ? 0.99 : 0.02)
+            "needs_action": .init(value: false, noul: 0.04),
+            "obligation": .init(choice: "reimbursable", confidence: 0.92),
         ])
     }
 }

@@ -130,7 +130,7 @@ public enum DocumentType: String, Codable, CaseIterable, Hashable, Sendable {
     var matchRegex: String {
         switch self {
         case .passport:
-            #"\bpassport\b"#
+            #"\bpassport\b(?!\s*(?:-\s*)?(?:style\s+)?(?:(?:photo|photos|picture|pictures|image|images)(?!\s+page\b)|headshot|renewal|application))"#
         case .driversLicense:
             #"\bdriver'?s?[\s_-]*licen[sc]e\b"#
         case .stateID:

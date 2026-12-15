@@ -72,18 +72,8 @@ echo "==> Creating Sparkle update archive ${ZIP_PATH}..."
 rm -f "${ZIP_PATH}"
 ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${ZIP_PATH}"
 
-echo "==> Building ${DMG_PATH}..."
-STAGE_DIR="$(mktemp -d)"
-trap 'rm -rf "${STAGE_DIR}"' EXIT
-cp -R "${APP_BUNDLE}" "${STAGE_DIR}/Kondo.app"
-ln -s /Applications "${STAGE_DIR}/Applications"
-rm -f "${DMG_PATH}"
-hdiutil create \
-    -volname "Kondo" \
-    -srcfolder "${STAGE_DIR}" \
-    -ov \
-    -format UDZO \
-    "${DMG_PATH}"
+echo "==> Building polished ${DMG_PATH}..."
+"${SCRIPT_DIR}/make-dmg.sh" "${APP_BUNDLE}" "${DMG_PATH}" "Kondo"
 
 if [[ "${NOTARIZE}" == "true" ]]; then
     SIGN_IDENTITY="${KONDO_SIGN_IDENTITY:-}"
@@ -166,12 +156,20 @@ PY
 if [[ "${PUBLISH}" == "true" ]]; then
     echo "==> Publishing GitHub Release v${VERSION}..."
     NOTES=$(cat <<EOF
-## Kondo v${VERSION} (macOS Apple Silicon, macOS 15+)
+## Kondo v${VERSION} — 100% On-Device macOS File Intelligence Powered by Liquid AI \`d1-2B\`
 
-- **Automatic Colored Finder Tagging**: Keeps \`~/Downloads\` flat and tags new downloads locally on your Mac with bundled \`llama-server\` + \`d1-2B\`.
-- **Smarter File Uploads**: Automatically filters macOS file dialogs to matching documents (including acceptable-document lists like Proof of Identity / Proof of Address) with a quiet auto-fading \`Showing <Category> | Clear\` indicator pill.
-- **Automatic Updates**: Powered by Sparkle 2 with EdDSA signature verification.
-- **Signed & Apple Notarized**: Ready to drag to \`/Applications\` with zero Gatekeeper warnings.
+Built for Apple Silicon (macOS 15+) with bundled \`llama-server\` (Metal GPU) running single-pass structured decisions (\`choice\`, \`noul\`, \`score\`) from **Liquid AI \`d1-2B\`**—zero cloud APIs, zero generative-LLM JSON parsing.
+
+### What's New in v${VERSION}
+- **Top-K Single-Pass \`d1-2B\` Reranking**: Scores up to 6 competing candidates in one forward pass in both Quick Finder and the Browser Upload Picker (transient in-memory snippets, sensitive content redacted).
+- **Action & Obligation Triage**: Flags **Needs Action** (unpaid bills, unsigned contracts, open deadlines), **Ready to Expense** (reimbursable receipts), and **Tax Relevant** (W-2/1099/1040/deductible receipts) across your working set, with a dedicated **Actions** view, revision-aware **Mark Done**, and opt-in Finder tags.
+- **48-Hour Ephemeral Screenshot Triage & Content-Level Duplicate Detection**: Cleanup now detects exact byte duplicates and content-level newer revisions across your working set, named-month expiry dates, and ephemeral screenshots older than 48 hours—always reviewed first with reversible \`.Kondo Archive\` batch Undo.
+- **Shared Working Set & Configurable Quick Finder (\`⌃⌥K\`)**: Indexes \`~/Downloads\`, \`~/Desktop\`, AirDrop, and custom working folders into a zero-raw-text hashed \`DocumentIndex\`, with preset search shortcuts (\`⌃⌥K\`, \`⌃⌥F\`, \`⌥⇧Space\`, \`⌃⇧Space\`).
+- **Polished Retina DMG Installer**: Custom Golden Hour Clarity drag-to-Applications installer, Developer ID signed, Apple Notarized, and Sparkle 2 EdDSA auto-updates.
+
+### Install
+1. Download **\`Kondo.dmg\`** below and drag **Kondo** into **Applications**.
+2. Open Kondo—on first launch it downloads \`LiquidAI/d1-2B-GGUF\` locally into \`~/Library/Application Support/Kondo/models/\`.
 EOF
 )
     gh release create "v${VERSION}" "${DMG_PATH}" "${ZIP_PATH}" \

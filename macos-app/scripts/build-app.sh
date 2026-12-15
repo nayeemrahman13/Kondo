@@ -319,21 +319,10 @@ codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
 
 if [[ "${BUILD_DMG}" == "true" ]]; then
     echo "==> Building ${DMG_PATH}..."
-    STAGE_DIR="$(mktemp -d)"
-    trap 'rm -rf "${STAGE_DIR}"' EXIT
-    cp -R "${APP_BUNDLE}" "${STAGE_DIR}/${APP_NAME}.app"
-    ln -s /Applications "${STAGE_DIR}/Applications"
-    rm -f "${DMG_PATH}"
-    hdiutil create \
-        -volname "${APP_NAME}" \
-        -srcfolder "${STAGE_DIR}" \
-        -ov \
-        -format UDZO \
-        "${DMG_PATH}"
-    echo "==> Created ${DMG_PATH}"
+    "${SCRIPT_DIR}/make-dmg.sh" "${APP_BUNDLE}" "${DMG_PATH}" "${APP_NAME}"
     echo ""
     echo "To notarize for public distribution:"
-    echo "  xcrun notarytool submit \"${DMG_PATH}\" --keychain-profile \"AC_PASSWORD\" --wait"
+    echo "  xcrun notarytool submit \"${DMG_PATH}\" --keychain-profile \"kondo-notary\" --wait"
     echo "  xcrun stapler staple \"${DMG_PATH}\""
 fi
 

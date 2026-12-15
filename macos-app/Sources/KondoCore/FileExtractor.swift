@@ -45,6 +45,16 @@ public struct ExtractedEvidence: Sendable, Equatable {
         self.notes = notes
     }
 
+    var isScreenshot: Bool {
+        isScreenCapture || Self.hasScreenshotName(fileURL)
+    }
+
+    static func hasScreenshotName(_ url: URL) -> Bool {
+        url.deletingPathExtension().lastPathComponent.range(
+            of: #"^Screen\s?Shot\s+\d{4}"#, options: [.regularExpression, .caseInsensitive]
+        ) != nil
+    }
+
     public func renderStateText() -> String {
         var lines: [String] = [
             "Downloaded File Metadata",
@@ -114,6 +124,7 @@ public enum FileExtractor {
         } else if FileExtensionSets.images.contains(ext) || mimeType.hasPrefix("image/") {
             let (exif, dataURL, ocrText, imgNotes) = extractImage(
                 at: standardized,
+                screenshot: isScreenCapture || ExtractedEvidence.hasScreenshotName(standardized),
                 maxImageEdge: maxImageEdge,
                 maxTextChars: maxTextChars
             )
@@ -148,6 +159,44 @@ public enum FileExtractor {
             imageDataURL: imageDataURL,
             notes: notes
         )
+    }
+
+    /// Fast text-only preview without Vision OCR or image rendering, suitable for interactive reranking and overlap checks.
+    public static func quickTextPreview(from url: URL, maxChars: Int = 450) -> String {
+        let limit = min(max(0, maxChars), 100_000)
+        guard limit > 0 else { return "" }
+        let standardized = url.standardizedFileURL
+        let ext = standardized.pathExtension.lowercased()
+        let headerBytes = readPrefixBytes(at: standardized, maxBytes: 32)
+        let mimeType = detectMimeType(url: standardized, ext: ext, header: headerBytes)
+
+        if ext == "pdf" || mimeType == "application/pdf" {
+            guard let doc = PDFDocument(url: standardized) else { return "" }
+            var chunks: [String] = []
+            for idx in 0..<min(doc.pageCount, 2) {
+                if let pageText = doc.page(at: idx)?.string {
+                    let cleaned = pageText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cleaned.isEmpty { chunks.append(cleaned) }
+                }
+            }
+            return truncate(chunks.joined(separator: "\n"), maxChars: limit)
+        }
+        if FileExtensionSets.provisioningProfiles.contains(ext) {
+            return extractProvisioningProfile(at: standardized, maxTextChars: limit)
+        }
+        if ext == "plist" {
+            return extractPropertyList(at: standardized, maxTextChars: limit)
+        }
+        if ext == "docx" {
+            if let xml = runUnzip(arguments: ["-p", standardized.path, "word/document.xml"]) {
+                return truncate(stripXMLTags(xml), maxChars: limit)
+            }
+            return ""
+        }
+        if FileExtensionSets.text.contains(ext) || mimeType.hasPrefix("text/") {
+            return readUTF8Preview(at: standardized, maxChars: limit)
+        }
+        return ""
     }
 
     // MARK: - Magic Bytes & Xattrs
@@ -287,6 +336,7 @@ public enum FileExtractor {
 
     private static func extractImage(
         at url: URL,
+        screenshot: Bool,
         maxImageEdge: Int,
         maxTextChars: Int
     ) -> (exif: [String: String], imageDataURL: String?, ocrText: String, notes: [String]) {
@@ -323,7 +373,7 @@ public enum FileExtractor {
         var ocrText = ""
         if let cgImage {
             dataURL = encodeJPEGDataURL(cgImage: cgImage, maxEdge: maxImageEdge)
-            ocrText = truncate(recognizeText(in: cgImage), maxChars: min(maxTextChars, 1200))
+            ocrText = truncate(recognizeText(in: cgImage, accurate: screenshot), maxChars: min(maxTextChars, 1200))
         }
         return (exif, dataURL, ocrText, [])
     }
@@ -348,10 +398,10 @@ public enum FileExtractor {
         return "data:image/jpeg;base64,\(b64)"
     }
 
-    private static func recognizeText(in cgImage: CGImage) -> String {
+    private static func recognizeText(in cgImage: CGImage, accurate: Bool = false) -> String {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
-        request.usesLanguageCorrection = false
+        request.recognitionLevel = accurate ? .accurate : .fast
+        request.usesLanguageCorrection = accurate
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         do {
             try handler.perform([request])

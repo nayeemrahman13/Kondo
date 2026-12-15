@@ -93,6 +93,46 @@ struct OrganizationControls: View {
         }
         .disabled(state.config.mode == .folders)
         .onChange(of: state.config.tagSensitive) { state.saveConfig() }
+
+        Toggle(isOn: $state.config.tagActions) {
+            Text("Tag action & obligation files")
+            Text("Add Needs Action, Ready to Expense, and Tax Relevant tags for Finder Group By → Tags.")
+        }
+        .disabled(state.config.mode == .folders)
+        .onChange(of: state.config.tagActions) { state.saveConfig() }
+
+        Toggle(isOn: Binding(
+            get: { state.config.maxTags <= 1 },
+            set: {
+                state.config.maxTags = $0 ? 1 : 3
+                state.saveConfig()
+            }
+        )) {
+            Text("One category tag per file")
+            Text("Keeps Finder Group By → Tags clean so files don’t repeat across multiple categories.")
+        }
+        .disabled(state.config.mode == .folders)
+
+        if state.config.mode != .folders {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Label {
+                    Text("In Finder, press ⌃⌘7 (View → Group By → Tags) — or right-click Desktop → Use Stacks → Group Stacks By → Tags — to browse by category without moving files.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "rectangle.3.group")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button("Open Downloads") {
+                    NSWorkspace.shared.open(state.config.watchDirectoryURL)
+                }
+                .buttonStyle(.link)
+                .fixedSize()
+            }
+            .padding(.top, 2)
+        }
     }
 
     private var explanation: String {
@@ -182,7 +222,7 @@ struct ModelControls: View {
             }
         } label: {
             Text("On-device model")
-            Text(state.isModelReady ? "Files are classified on this Mac." : "About 1.3 GB for local file classification.")
+            Text(state.isModelReady ? "Liquid AI d1-2B running locally on this Mac." : "Liquid AI d1-2B (~1.3 GB) for local on-device decisions.")
         }
         if let error = state.downloadError {
             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)

@@ -3,6 +3,40 @@ import Carbon.HIToolbox
 import KondoCore
 import SwiftUI
 
+enum SearchShortcut: String, CaseIterable, Identifiable, Sendable {
+    case controlOptionK = "ctrl_opt_k"
+    case controlOptionF = "ctrl_opt_f"
+    case optionShiftSpace = "opt_shift_space"
+    case controlShiftSpace = "ctrl_shift_space"
+
+    var id: String { rawValue }
+
+    var displayLabel: String {
+        switch self {
+        case .controlOptionK: "⌃⌥K"
+        case .controlOptionF: "⌃⌥F"
+        case .optionShiftSpace: "⌥⇧Space"
+        case .controlShiftSpace: "⌃⇧Space"
+        }
+    }
+
+    var carbonKeyCode: UInt32 {
+        switch self {
+        case .controlOptionK: UInt32(kVK_ANSI_K)
+        case .controlOptionF: UInt32(kVK_ANSI_F)
+        case .optionShiftSpace, .controlShiftSpace: UInt32(kVK_Space)
+        }
+    }
+
+    var carbonModifiers: UInt32 {
+        switch self {
+        case .controlOptionK, .controlOptionF: UInt32(controlKey | optionKey)
+        case .optionShiftSpace: UInt32(optionKey | shiftKey)
+        case .controlShiftSpace: UInt32(controlKey | shiftKey)
+        }
+    }
+}
+
 private final class SearchPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
@@ -15,6 +49,8 @@ final class SearchController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
     private(set) var registered = false
     private(set) var enabled = !UserDefaults.standard.bool(forKey: "disableSearchShortcut")
+    private(set) var shortcut: SearchShortcut = UserDefaults.standard.string(forKey: "searchShortcut")
+        .flatMap(SearchShortcut.init(rawValue:)) ?? .controlOptionK
 
     func start() {
         guard enabled, hotKey == nil else { return }
@@ -30,7 +66,7 @@ final class SearchController: NSObject, NSWindowDelegate {
             }, 1, &type, nil, &handler)
             guard status == noErr else { return }
         }
-        registered = RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey),
+        registered = RegisterEventHotKey(shortcut.carbonKeyCode, shortcut.carbonModifiers,
             EventHotKeyID(signature: 0x4B4E444F, id: 1), GetApplicationEventTarget(), 0, &hotKey) == noErr
     }
 
@@ -38,6 +74,17 @@ final class SearchController: NSObject, NSWindowDelegate {
         enabled = value
         UserDefaults.standard.set(!value, forKey: "disableSearchShortcut")
         if value { start() } else { stop() }
+    }
+
+    func setShortcut(_ newShortcut: SearchShortcut) {
+        shortcut = newShortcut
+        UserDefaults.standard.set(newShortcut.rawValue, forKey: "searchShortcut")
+        if let hotKey {
+            UnregisterEventHotKey(hotKey)
+            self.hotKey = nil
+        }
+        registered = false
+        if enabled { start() }
     }
 
     func stop() {
@@ -51,7 +98,15 @@ final class SearchController: NSObject, NSWindowDelegate {
 
     func toggle(state: AppState) {
         if panel != nil { dismiss(); return }
-        let model = SearchModel(catalog: state.catalog, config: state.config, engine: state.isModelReady ? state.engine : nil)
+        let model = SearchModel(
+            catalog: state.catalog,
+            config: state.config,
+            engine: state.isModelReady ? state.engine : nil,
+            dismissedActionKeys: state.dismissedActionKeys,
+            onDismissAction: { [weak state] file, action in
+                state?.dismissActionItem(ActionItem(file: file, action: action))
+            }
+        )
         model.dismiss = { [weak self] in self?.dismiss() }
         let window = SearchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
@@ -81,6 +136,7 @@ final class SearchController: NSObject, NSWindowDelegate {
             case kVK_UpArrow: model.move(-1)
             case kVK_Return, kVK_ANSI_KeypadEnter: model.open(reveal: event.modifierFlags.contains(.command))
             case kVK_ANSI_Y where event.modifierFlags.contains(.command): model.preview()
+            case kVK_ANSI_D where event.modifierFlags.contains(.command): model.markSelectedDone()
             case kVK_Space where model.query.isEmpty || model.previewing || model.navigating: model.preview()
             default: return event
             }
@@ -109,25 +165,68 @@ final class SearchModel: NSObject {
     var root: URL { config.watchDirectoryURL }
     private var semanticWork: Task<Void, Never>?
     private var intent: DocumentIntent?
+    private var rerankScores: [String: Double] = [:]
     private var spotlightHits = Set<String>()
     var refining = false
     var query = "" { didSet { refresh() } }
     var results: [CatalogFile] = []
+    var attentionFiles: [CatalogFile] = []
+    var recentFiles: [CatalogFile] = []
     var selection: String?
     var previewing = false
     var navigating = false
     var loading = true
     var message: String?
     var dismiss: () -> Void = {}
+    private var dismissedActionKeys: Set<String>
+    private let onDismissAction: ((CatalogFile, ActionObligation) -> Void)?
     private var work: Task<Void, Never>?
     private var spotlightWork: Task<Void, Never>?
     private var metadata: NSMetadataQuery?
     private var generation = 0
 
-    init(catalog: FileCatalog, config: KondoConfig, engine: (any DecisionEngine)?) {
+    init(
+        catalog: FileCatalog,
+        config: KondoConfig,
+        engine: (any DecisionEngine)?,
+        dismissedActionKeys: Set<String> = [],
+        onDismissAction: ((CatalogFile, ActionObligation) -> Void)? = nil
+    ) {
         self.catalog = catalog
         self.config = config
         self.engine = engine
+        self.dismissedActionKeys = dismissedActionKeys
+        self.onDismissAction = onDismissAction
+    }
+
+    func activeAttentionObligation(for file: CatalogFile) -> ActionObligation? {
+        guard let actions = file.profile?.actions, !actions.isEmpty else { return nil }
+        for obligation in [ActionObligation.needsAction, .reimbursable] where actions.contains(obligation) {
+            if !dismissedActionKeys.contains("\(file.revisionKey):\(obligation.rawValue)") {
+                return obligation
+            }
+        }
+        return nil
+    }
+
+    func markSelectedDone() {
+        guard let file = selected, let action = activeAttentionObligation(for: file) else { return }
+        dismissedActionKeys.insert("\(file.revisionKey):\(action.rawValue)")
+        onDismissAction?(file, action)
+        message = "Marked \(file.name) done"
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let currentIndex = results.firstIndex { $0.id == file.id } ?? 0
+            attentionFiles.removeAll { $0.id == file.id }
+            if !recentFiles.contains(where: { $0.id == file.id }) {
+                recentFiles = ([file] + recentFiles).sorted { $0.modified > $1.modified }
+            }
+            results = attentionFiles + recentFiles
+            if results.isEmpty {
+                selection = nil
+            } else {
+                selection = results[min(currentIndex, results.count - 1)].id
+            }
+        }
     }
 
     var selected: CatalogFile? { results.first { $0.id == selection } }
@@ -138,6 +237,7 @@ final class SearchModel: NSObject {
         spotlightWork?.cancel()
         semanticWork?.cancel()
         intent = nil
+        rerankScores.removeAll()
         spotlightHits.removeAll()
         refining = false
         metadata?.stop()
@@ -162,14 +262,38 @@ final class SearchModel: NSObject {
         guard let engine, request.terms.count >= 2 else { return }
         semanticWork = Task { [weak self, catalog, config, generation, query] in
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-            guard await catalog.snapshot().contains(where: { $0.profile != nil }),
-                  !Task.isCancelled, self?.generation == generation else { return }
+            let files = await catalog.snapshot()
+            guard !Task.isCancelled, self?.generation == generation else { return }
+            let hasProfiles = files.contains(where: { $0.profile != nil })
+            let initialMatches = FileSearch(query).results(
+                in: files,
+                contentHits: self?.spotlightHits ?? [],
+                limit: CandidateReranker.maxCandidates
+            )
+            guard hasProfiles || initialMatches.count >= 2 else { return }
             self?.refining = true
-            let suggestion = await DocumentIntent.interpret(query, config: config, engine: engine)
+            let suggestion = hasProfiles ? await DocumentIntent.interpret(query, config: config, engine: engine) : nil
             guard !Task.isCancelled, let self, self.generation == generation else { return }
-            self.refining = false
             self.intent = suggestion
-            if suggestion != nil { self.rank(request) }
+            let preliminary = FileSearch(query).results(
+                in: files,
+                contentHits: self.spotlightHits,
+                intent: suggestion,
+                limit: CandidateReranker.maxCandidates
+            )
+            var scores: [String: Double] = [:]
+            if preliminary.count >= 2 {
+                scores = await CandidateReranker.rerank(
+                    query: query,
+                    candidates: preliminary,
+                    engine: engine,
+                    allowSensitiveContent: false
+                )
+            }
+            guard !Task.isCancelled, self.generation == generation else { return }
+            self.refining = false
+            self.rerankScores = scores
+            if suggestion != nil || !scores.isEmpty { self.rank(request) }
         }
     }
 
@@ -203,17 +327,33 @@ final class SearchModel: NSObject {
 
     private func rank(_ request: FileSearch) {
         work?.cancel()
-        work = Task { [weak self, catalog, generation, intent, spotlightHits] in
+        work = Task { [weak self, catalog, generation, intent, rerankScores, spotlightHits] in
             let files = await catalog.snapshot()
             guard !Task.isCancelled else { return }
-            let worker = Task.detached(priority: .userInitiated) { request.results(in: files, contentHits: spotlightHits, intent: intent) }
+            let worker = Task.detached(priority: .userInitiated) {
+                request.results(in: files, contentHits: spotlightHits, intent: intent, rerankScores: rerankScores)
+            }
             let matches = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard !Task.isCancelled, let self, self.generation == generation else { return }
-            if (self.navigating || self.previewing), let selected = self.selected,
-               !matches.contains(where: { $0.id == selected.id }), files.contains(where: { $0.id == selected.id }) {
-                self.results = [selected] + matches.prefix(39)
+            if self.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let attention = files
+                    .filter { self.activeAttentionObligation(for: $0) != nil }
+                    .sorted { $0.modified > $1.modified }
+                let pinned = Array(attention.prefix(5))
+                let pinnedIDs = Set(pinned.map(\.id))
+                let rest = Array(matches.filter { !pinnedIDs.contains($0.id) }.prefix(35))
+                self.attentionFiles = pinned
+                self.recentFiles = rest
+                self.results = pinned + rest
             } else {
-                self.results = matches
+                self.attentionFiles = []
+                self.recentFiles = []
+                if (self.navigating || self.previewing), let selected = self.selected,
+                   !matches.contains(where: { $0.id == selected.id }), files.contains(where: { $0.id == selected.id }) {
+                    self.results = [selected] + matches.prefix(39)
+                } else {
+                    self.results = matches
+                }
             }
             if self.selected == nil { self.selection = self.results.first?.id }
             self.loading = self.metadata != nil && matches.isEmpty
