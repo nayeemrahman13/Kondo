@@ -6,6 +6,12 @@
     <description>Automatic updates for Kondo</description>
     <language>en</language>
     <item>
+      <title>Kondo 0.3.0</title>
+      <pubDate>Tue, 15 Dec 2026 22:54:29 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/nayeemrahman13/Kondo/releases/download/v0.3.0/Kondo-0.3.0.zip" sparkle:version="3" sparkle:shortVersionString="0.3.0" sparkle:edSignature="aEL23vyd4TeymJlasJJW+2QM87SLBmgz6gLuZXj8A+qMZm3NgQOQGDE1qsKPtbJUKJSbQXKRZdCzzYZBYrE4Bg==" length="16275803" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Kondo 0.2.0</title>
       <pubDate>Sat, 12 Dec 2026 07:23:20 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
