@@ -15,9 +15,9 @@ public enum OrganizationMode: String, Codable, CaseIterable, Sendable {
 
     public var subtitle: String {
         switch self {
-        case .tags: "Keeps ~/Downloads flat and applies colored Finder tags."
-        case .folders: "Moves files into category subfolders inside ~/Downloads."
-        case .both: "Applies colored Finder tags and moves files into subfolders."
+        case .tags: "New files get Finder tags and stay in place."
+        case .folders: "New files move into category folders without Finder tags."
+        case .both: "New files get Finder tags and move into category folders."
         }
     }
 }
@@ -275,6 +275,7 @@ public struct KondoConfig: Codable, Equatable, Sendable {
     public var moveReview: Bool
     public var uploadHelperEnabled: Bool
     public var autoFilterOpenPanel: Bool
+    public var uploadFilteringEnabled: Bool { uploadHelperEnabled && autoFilterOpenPanel }
     public var autoSearchOpenPanel: Bool
     public var showMenuBarIcon: Bool
     public var launchAtLogin: Bool
@@ -299,7 +300,7 @@ public struct KondoConfig: Codable, Equatable, Sendable {
         uploadHelperEnabled: Bool = true,
         autoFilterOpenPanel: Bool = true,
         autoSearchOpenPanel: Bool = true,
-        showMenuBarIcon: Bool = false,
+        showMenuBarIcon: Bool = true,
         launchAtLogin: Bool = false,
         onboardingCompleted: Bool = false,
         categories: [CategorySpec] = CategorySpec.defaultCategories

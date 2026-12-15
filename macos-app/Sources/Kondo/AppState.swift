@@ -17,6 +17,7 @@ final class AppState {
     private nonisolated static let logger = Logger(subsystem: "com.kondo.app", category: "AppState")
 
     var config: KondoConfig
+    var settingsPane: SettingsView.Pane = .downloads
     var isAccessibilityTrusted: Bool = false
     var hasDownloadsAccess: Bool = false
     var isModelReady: Bool = false
@@ -36,11 +37,14 @@ final class AppState {
     let engine: LlamaServerEngine
     private var ledger: Ledger?
     private var watcher: DownloadsWatcher?
+    private var deferredFiles = Set<URL>()
     private var uploadMonitor: UploadPickerMonitor?
     private var statusPollTask: Task<Void, Never>?
     private var watcherRestart: Task<Void, Never>?
     private var lifecycleTimer: Task<Void, Never>?
     private var backgroundIndexTask: Task<Void, Never>?
+    private var installRetryTask: Task<Void, Never>?
+    private var installAttempts = 0
     var lifecycleTask: Task<Void, Never>?
     var lifecycleProposals: [LifecycleProposal] = []
     var lifecycleSelection = Set<String>()
@@ -84,13 +88,13 @@ final class AppState {
         self.engine = LlamaServerEngine()
         self.ledger = try? Ledger()
         self.isAccessibilityTrusted = AccessibilityTools.isTrusted()
+        self.isModelReady = modelManager.isModelReady()
         self.hasDownloadsAccess = Self.checkDownloadsAccess(url: loaded.watchDirectoryURL)
     }
 
     func startServices() {
         search.start()
         Task {
-            isModelReady = await modelManager.isModelReady()
             await refreshOperations()
             await refreshActionItems()
             scheduleBackgroundIndexing()
@@ -114,7 +118,8 @@ final class AppState {
         }
 
         restartWatcher()
-        startPermissionPolling()
+        statusPollTask?.cancel()
+        statusPollTask = Task { [weak self] in await self?.watchPermissions() }
     }
 
     func stopServices() {
@@ -127,6 +132,8 @@ final class AppState {
         lifecycleTask?.cancel()
         statusPollTask?.cancel()
         statusPollTask = nil
+        installRetryTask?.cancel()
+        installRetryTask = nil
         watcher?.stop()
         watcher = nil
         uploadMonitor?.stop()
@@ -154,9 +161,37 @@ final class AppState {
         startServices()
     }
 
+    /// The upload helper is switched on but macOS hasn't granted Accessibility, so it can't see upload dialogs.
+    var uploadHelperNeedsAccessibility: Bool {
+        config.uploadFilteringEnabled && !isAccessibilityTrusted
+    }
+
+    /// Organizing needs the model. Kondo downloads it on its own, so this is only true
+    /// after an install attempt failed and Kondo is waiting to try again.
+    var modelInstallStalled: Bool {
+        !isModelReady && !isDownloadingModel
+    }
+
+    var modelDownloadPercent: Int? {
+        guard isDownloadingModel, let progress = downloadProgress else { return nil }
+        return Int((progress.fractionCompleted * 100).rounded())
+    }
+
     func refreshPermissions() {
-        isAccessibilityTrusted = AccessibilityTools.isTrusted()
-        hasDownloadsAccess = Self.checkDownloadsAccess(url: config.watchDirectoryURL)
+        // Assign only on change so polling doesn't invalidate observing views twice a second.
+        let trusted = AccessibilityTools.isTrusted()
+        if trusted != isAccessibilityTrusted { isAccessibilityTrusted = trusted }
+        let access = Self.checkDownloadsAccess(url: config.watchDirectoryURL)
+        if access != hasDownloadsAccess { hasDownloadsAccess = access }
+    }
+
+    /// Polls permissions for as long as the calling task lives, e.g. while onboarding is on screen,
+    /// so a switch flipped in System Settings shows up without Kondo needing focus first.
+    func watchPermissions() async {
+        while !Task.isCancelled {
+            refreshPermissions()
+            try? await Task.sleep(for: .milliseconds(500))
+        }
     }
 
     func requestAccessibilityPermission() {
@@ -181,11 +216,16 @@ final class AppState {
         }
     }
 
-    func downloadModel() {
-        guard !isDownloadingModel else { return }
+    static let setupSize = ByteCountFormatter.string(fromByteCount: ModelSpec.totalExpectedBytes, countStyle: .file)
+
+    func installModel() {
+        guard !isModelReady, !isDownloadingModel else { return }
+        installRetryTask?.cancel()
+        installRetryTask = nil
         downloadProgress = nil
         isDownloadingModel = true
         downloadError = nil
+        installAttempts += 1
         let manager = modelManager
         Task { [self] in
             do {
@@ -194,15 +234,54 @@ final class AppState {
                         self.downloadProgress = progress
                     }
                 }
-                self.isModelReady = await manager.isModelReady()
+                guard manager.isModelReady() else { throw DecisionEngineError.modelNotDownloaded }
+                self.isModelReady = true
                 self.isDownloadingModel = false
+                self.installAttempts = 0
                 self.statusMessage = "Ready to organize downloads"
+                self.recheckDeferredFiles()
                 self.scheduleBackgroundIndexing()
             } catch {
-                self.downloadError = error.localizedDescription
+                Self.logger.error("Model download failed: \(Self.technicalDescription(of: error))")
                 self.isDownloadingModel = false
+                if Self.isOutOfSpace(error) {
+                    self.downloadError = "Setup needs about \(Self.setupSize) of free space. Free up space, then try again."
+                    return
+                }
+                self.downloadError = Self.installFailureMessage(for: error)
+                self.scheduleInstallRetry()
             }
         }
+    }
+
+    /// Retries quietly with backoff (30 s, 2 min, then every 10 min) so a dropped connection
+    /// doesn't leave organizing off until someone notices.
+    private func scheduleInstallRetry() {
+        let delays: [Duration] = [.seconds(30), .seconds(120)]
+        let delay = installAttempts <= delays.count ? delays[installAttempts - 1] : .seconds(600)
+        installRetryTask?.cancel()
+        installRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.installModel()
+        }
+    }
+
+    private static func installFailureMessage(for error: Error) -> String {
+        if (error as? URLError)?.code == .notConnectedToInternet {
+            return "Setup didn’t finish because you’re offline. Kondo will try again soon."
+        }
+        return "Setup didn’t finish. Kondo will try again soon."
+    }
+
+    private static func isOutOfSpace(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return (nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileWriteOutOfSpaceError)
+            || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOSPC))
+    }
+
+    nonisolated static func technicalDescription(of error: Error) -> String {
+        (error as? DecisionEngineError)?.technicalDetail ?? String(describing: error)
     }
 
     func refreshOperations() async {
@@ -501,12 +580,13 @@ final class AppState {
             catalog: catalog
         ) { [weak self, catalog] fileURL in
             await catalog.update(paths: [fileURL.path], rescan: false)
+            guard !Task.isCancelled, await self?.readyToProcess(fileURL) == true else { return }
             guard fileURL.deletingLastPathComponent().resolvingSymlinksInPath() == watchURL.resolvingSymlinksInPath() else {
                 guard let file = await catalog.snapshot().first(where: {
                     $0.url.resolvingSymlinksInPath() == fileURL.resolvingSymlinksInPath()
                 }) else { return }
                 do { try await catalog.indexFile(file, config: currentConfig, engine: engineRef) }
-                catch { Self.logger.error("Capture indexing failed: \(error.localizedDescription)") }
+                catch { Self.logger.error("Capture indexing failed: \(Self.technicalDescription(of: error))") }
                 return
             }
             if let ledgerRef, (try? await ledgerRef.isFileSeen(url: fileURL)) == true {
@@ -515,6 +595,7 @@ final class AppState {
             let organizer = FileOrganizer(config: currentConfig, catalog: catalog)
             do {
                 let plan = try await organizer.plan(for: fileURL, in: watchURL, engine: engineRef)
+                try Task.checkCancellation()
                 _ = try await organizer.apply(plan: plan, ledger: ledgerRef)
                 await MainActor.run { [weak self] in
                     self?.statusMessage = "Organized \(fileURL.lastPathComponent) → \(plan.tags.joined(separator: ", "))"
@@ -524,26 +605,40 @@ final class AppState {
                     }
                 }
             } catch {
-                Self.logger.error("Failed to organize \(fileURL.lastPathComponent): \(error.localizedDescription)")
+                Self.logger.error("Failed to organize \(fileURL.lastPathComponent): \(Self.technicalDescription(of: error))")
+                if case DecisionEngineError.modelNotDownloaded = error {
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.deferredFiles.insert(fileURL)
+                        self.isModelReady = false
+                        self.installModel()
+                    }
+                }
             }
         }
         newWatcher.start()
         watcher = newWatcher
+        recheckDeferredFiles()
         }
     }
 
-    private func startPermissionPolling() {
-        statusPollTask?.cancel()
-        statusPollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
-                guard !Task.isCancelled else { break }
-                self?.refreshPermissions()
-            }
+    private func readyToProcess(_ file: URL) -> Bool {
+        guard isModelReady else {
+            deferredFiles.insert(file)
+            return false
         }
+        return true
+    }
+
+    private func recheckDeferredFiles() {
+        guard isModelReady, let watcher, !deferredFiles.isEmpty else { return }
+        watcher.recheck(deferredFiles)
+        deferredFiles.removeAll()
     }
 
     private static func checkDownloadsAccess(url: URL) -> Bool {
-        (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil
+        guard let directory = opendir(url.path) else { return false }
+        closedir(directory)
+        return true
     }
 }

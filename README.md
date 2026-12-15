@@ -14,7 +14,7 @@ No cloud APIs, no file uploads, and zero generative-LLM JSON parsing — Kondo r
 
 1. **Automatic Colored Finder Tagging**: Watches `~/Downloads` in the background, keeps your folder flat by default, applies multi-label macOS Finder Tags (including a red `Sensitive` tag for tax, banking, and credential files), preserves your original filenames unless you opt in to renaming generic files (like `IMG_4821.jpg`), and logs every action to a local SQLite ledger with 1-click Undo.
 2. **Contextual file retrieval**. Kondo keeps an in-memory list of filenames, Finder tags, Spotlight keywords, and modification dates in the watched folder and one level of subfolders. File events refresh the list. With the upload helper and Accessibility enabled, supported macOS file dialogs use the clicked field, nearby instructions, and window context to narrow matches. Explicit format lists such as “Accepted file types: PDF, DOCX” restrict candidates. Use Clear to remove a filter. You choose the file and submit it yourself.
-3. **Quiet by Default**: Runs silently in the background with no menu bar icon unless you opt in, and never nags for Accessibility permission on reboot.
+3. **Menu bar controls**: Find a file, check setup progress, or open Settings from the menu bar. The icon is on by default for new installations. Hide it in **Settings → General** and reopen Kondo from Applications to change settings later. Accessibility is optional and only needed for automatic upload filtering.
 
 ---
 
@@ -29,13 +29,16 @@ This monorepo contains both the **native SwiftUI macOS app** and the **Python CL
 
 ## 1. Native macOS App (`macos-app/`)
 
-Requires macOS 15+ (Apple Silicon) and Xcode / Swift 6.2+.
+Requires macOS 15+ (Apple Silicon) and Xcode / Swift 6.2+. Packaging the app requires `llama-server` on the build machine. The packaged app includes it.
 
 ```bash
 cd macos-app
 
 # Run Swift Testing unit suite
 swift test
+
+# Install the required packaging dependency
+brew install llama.cpp
 
 # Build, sign (Developer ID if present in Keychain, else ad-hoc), and package Kondo.app + Kondo.dmg
 ./scripts/build-app.sh --dmg
@@ -65,15 +68,11 @@ Start typing a filename, tag, folder, action (`needs action`, `ready to expense`
 
 Use ↑ and ↓ to select, Return to open, Command–Return to reveal in Finder, and Command–Y to preview. Space previews after navigating with the arrow keys. Escape exits preview or closes search. No Accessibility permission is required for the shortcut.
 
-### Optional: Bundle `llama-server` for Zero-Dependency Distribution
+### First launch
 
 Kondo uses `LiquidAI/d1-2B-GGUF` (`d1-2B-Q4_K_M.gguf` + `mmproj-d1-2B-Q8_0.gguf`, downloaded on first launch into `~/Library/Application Support/Kondo/models/`) served locally by `llama-server`'s `/v1/systemone` endpoint.
 
-```bash
-# Install llama.cpp so build-app.sh bundles llama-server into Kondo.app/Contents/Helpers/
-brew install llama.cpp
-cd macos-app && ./scripts/build-app.sh --dmg
-```
+Setup downloads about 1.3 GB once. You can start searching before it finishes. Keep Kondo running to organize files that arrive while setup is in progress. Kondo retries network failures automatically. To retry manually, go to **Settings → Downloads**.
 
 To notarize `Kondo.dmg` for public distribution:
 

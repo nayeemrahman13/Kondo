@@ -3,6 +3,7 @@ import SwiftUI
 
 struct OnboardingView: View {
     @Bindable var state: AppState
+    let onMenuBarVisibilityChanged: (Bool) -> Void
     let onFinish: () -> Void
 
     @State private var step = 0
@@ -19,9 +20,14 @@ struct OnboardingView: View {
     private var subtitle: String {
         switch step {
         case 0: "Choose how Kondo organizes new downloads. With Finder Tags, your files stay where they are."
-        case 1: "When a site asks for a résumé, Kondo can narrow the list to résumés. Choose Clear to see all files again. This step is optional."
-        default: "Powered by Liquid AI’s d1-2B on-device decision model. Everything runs locally on this Mac—you can also download the model later in Settings."
+        case 1: "When a site asks for a résumé, Kondo narrows the upload dialog to your résumés. Choose Clear to see all files again."
+        default: "Kondo organizes your downloads right on this Mac, so your files never leave it."
         }
+    }
+
+    /// On the upload step, skipping past a missing permission is allowed but never the default.
+    private var isSkippingAccessibility: Bool {
+        step == 1 && state.uploadHelperNeedsAccessibility
     }
 
     var body: some View {
@@ -57,11 +63,34 @@ struct OnboardingView: View {
                     Section { FolderAccess(state: state) }
                     Section { OrganizationControls(state: state) }
                 case 1:
-                    Section("Upload helper") { UploadControls(state: state) }
+                    Section("Upload helper") {
+                        UploadControls(state: state, permissionIsDefaultAction: true)
+                    }
                 default:
-                    Section { ModelControls(state: state) }
+                    Section {
+                        OrganizingSetupControls(state: state)
+                    } footer: {
+                        Group {
+                            if state.isDownloadingModel {
+                                Text("Setup continues in the background. You can start Kondo now, and organizing begins when it’s done.")
+                            } else if !state.isModelReady {
+                                Text("You can start Kondo and search now. Organizing begins when setup finishes.")
+                            }
+                        }
+                        .formFooterStyle()
+                    }
                     Section("Startup") {
-                        StartupControls(state: state, onMenuBarVisibilityChanged: { _ in })
+                        StartupControls(state: state, onMenuBarVisibilityChanged: onMenuBarVisibilityChanged)
+                    }
+                    if state.search.enabled {
+                        Section("Find files") {
+                            LabeledContent {
+                                Keycaps(shortcut: state.search.shortcut)
+                            } label: {
+                                Text("Search from any app")
+                                Text("After setup, press this shortcut to find a file. You can change it in Settings.")
+                            }
+                        }
                     }
                 }
             }
@@ -78,25 +107,33 @@ struct OnboardingView: View {
                 if step > 0 {
                     Button("Back") { navigate(to: step - 1) }
                 }
-                Button(step == 2 ? "Start Kondo" : "Continue") {
-                    if step < 2 {
-                        navigate(to: step + 1)
-                    } else {
-                        state.completeOnboarding()
-                        onFinish()
+                if isSkippingAccessibility {
+                    Button("Continue Without Access") { navigate(to: step + 1) }
+                        .help("The upload helper stays paused until you allow Accessibility access.")
+                } else {
+                    Button(step == 2 ? "Start Kondo" : "Continue") {
+                        if step < 2 {
+                            navigate(to: step + 1)
+                        } else {
+                            state.completeOnboarding()
+                            onFinish()
+                        }
                     }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
                 }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
             }
             .controlSize(.large)
             .padding(.horizontal, 22)
             .padding(.vertical, 16)
         }
-        .frame(width: 560, height: 540)
+        .frame(width: 560, height: 580)
         .background(.background)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            state.refreshPermissions()
+        .task { await state.watchPermissions() }
+        .onChange(of: state.isAccessibilityTrusted) { wasTrusted, isTrusted in
+            // The switch was just flipped in System Settings: bring the user back to see it confirmed.
+            guard !wasTrusted, isTrusted, !NSApp.isActive else { return }
+            NSApp.activate(ignoringOtherApps: true)
         }
     }
 

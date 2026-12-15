@@ -84,10 +84,13 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
     var cfg = store.load()
     #expect(cfg.mode == .tags)
     #expect(cfg.onboardingCompleted == false)
-    #expect(cfg.showMenuBarIcon == false)
+    #expect(cfg.showMenuBarIcon == true)
+    #expect(cfg.uploadHelperEnabled == true)
     #expect(cfg.categories.count == 16)
 
     cfg.mode = .both
+    cfg.showMenuBarIcon = false
+    cfg.uploadHelperEnabled = false
     cfg.onboardingCompleted = true
     cfg.tagThreshold = 0.62
     try store.save(cfg)
@@ -96,6 +99,31 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
     #expect(reloaded == cfg)
     #expect(reloaded.mode == .both)
     #expect(reloaded.onboardingCompleted == true)
+}
+
+@Test func uploadFilteringRequiresBothPreferences() {
+    #expect(KondoConfig().uploadFilteringEnabled)
+    #expect(!KondoConfig(uploadHelperEnabled: false).uploadFilteringEnabled)
+    #expect(!KondoConfig(autoFilterOpenPanel: false).uploadFilteringEnabled)
+}
+
+@Test func setupRequiresBothCompleteFiles() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let manager = ModelManager(modelsDirectory: dir)
+    for spec in ModelSpec.allFiles {
+        #expect(!manager.isModelReady())
+        let url = dir.appendingPathComponent(spec.fileName)
+        try Data("incomplete".utf8).write(to: url)
+        #expect(!manager.isModelReady())
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(spec.expectedBytes))
+        try handle.close()
+    }
+    #expect(manager.isModelReady())
+    try await manager.downloadModels { progress in
+        #expect(progress.totalBytes == 1_302_661_472)
+    }
 }
 
 // MARK: - Finder Tags & Smart Folders Tests

@@ -146,7 +146,7 @@ ${SPARKLE_PLIST_BLOCK}
 </plist>
 EOF
 
-# Optionally bundle llama-server if installed on this machine
+# Bundle llama-server so the installed app doesn't depend on Homebrew.
 LLAMA_SERVER_SRC=""
 if [[ -x "/opt/homebrew/bin/llama-server" ]]; then
     LLAMA_SERVER_SRC="/opt/homebrew/bin/llama-server"
@@ -264,7 +264,10 @@ PY
         exit 1
     fi
 else
-    echo "==> Note: llama-server not found on host; skipping helper bundling (install via 'brew install llama.cpp' to bundle)."
+    # Without the bundled engine Kondo can't organize anything, so never ship a build that lacks it.
+    echo "Error: llama-server not found on this Mac, so the organizer engine can't be bundled." >&2
+    echo "Install it with 'brew install llama.cpp' and run this script again." >&2
+    exit 1
 fi
 
 # Detect Developer ID Application signing identity, fallback to ad-hoc

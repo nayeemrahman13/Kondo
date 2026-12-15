@@ -29,8 +29,6 @@ struct SettingsView: View {
         }
     }
 
-    @State private var selection: Pane = .downloads
-
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
@@ -41,12 +39,12 @@ struct SettingsView: View {
                 .padding(.leading, 16)
                 .padding(.top, 18)
 
-                List(Pane.allCases, id: \.self, selection: $selection) { pane in
+                List(Pane.allCases, id: \.self, selection: $state.settingsPane) { pane in
                     Label {
                         Text(pane.rawValue)
                     } icon: {
                         Image(systemName: pane.symbol)
-                            .foregroundStyle(selection == pane ? Color.primary : Color.accentColor)
+                            .foregroundStyle(state.settingsPane == pane ? Color.primary : Color.accentColor)
                     }
                     .padding(.vertical, 6)
                     .listRowSeparator(.hidden)
@@ -59,12 +57,12 @@ struct SettingsView: View {
             .background(.regularMaterial)
             Divider()
             VStack(alignment: .leading, spacing: 0) {
-                Text(selection.rawValue)
+                Text(state.settingsPane.rawValue)
                     .font(.title.bold())
                     .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 22)
                     .padding(.top, 22)
-                switch selection {
+                switch state.settingsPane {
                 case .downloads: downloads
                 case .workspace: WorkspaceControls(state: state)
                 case .cleanup: LifecycleControls(state: state)
@@ -85,6 +83,16 @@ struct SettingsView: View {
 
     private var downloads: some View {
         Form {
+            if !state.isModelReady {
+                Section {
+                    OrganizingSetupControls(state: state)
+                } header: {
+                    Text(state.isDownloadingModel ? "Setup in progress" : "Organizing is paused")
+                } footer: {
+                    Text("You can search now. Keep Kondo open to organize new downloads when setup finishes.")
+                        .formFooterStyle()
+                }
+            }
             Section("Watched folder") { FolderAccess(state: state) }
             Section("Organization") { OrganizationControls(state: state) }
             Section("Recent downloads") {
@@ -103,7 +111,6 @@ struct SettingsView: View {
                     }
                     .disabled(state.isTaggingRecent || !state.isModelReady || !state.hasDownloadsAccess)
                 }
-                if !state.isModelReady { ModelControls(state: state) }
                 feedback
             }
         }
@@ -126,8 +133,9 @@ struct SettingsView: View {
                 Text("Upload helper")
             } footer: {
                 Text("For example, when a website asks for a résumé, Kondo can show just your résumés. Choose Clear to see all files again.")
+                    .formFooterStyle()
             }
-            if state.config.uploadHelperEnabled && state.isAccessibilityTrusted {
+            if state.config.uploadFilteringEnabled && state.isAccessibilityTrusted {
                 LabeledContent("Upload activity", value: state.lastPredictionSummary)
             }
         }
@@ -156,7 +164,6 @@ struct SettingsView: View {
             Section("Startup") {
                 StartupControls(state: state, onMenuBarVisibilityChanged: onMenuBarVisibilityChanged)
             }
-            Section("File classification") { ModelControls(state: state) }
             Section("Document index") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Index documents and images across your working set without renaming, tagging, or moving them.")
@@ -195,6 +202,9 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                        Text("Kondo uses Liquid AI d1-2B on this Mac.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button("Check for Updates…") {
@@ -315,6 +325,14 @@ struct SettingsView: View {
             }
         }
         .padding(.vertical, 5)
-        .help("\(Int(op.confidence * 100))% confidence (\(op.source))")
+        .help(Self.decisionSummary(op))
+    }
+
+    /// Plain-language reason for a change; internal source IDs stay out of the UI.
+    private static func decisionSummary(_ op: OperationRecord) -> String {
+        let percent = Int((op.confidence * 100).rounded())
+        if op.source == "rule" { return "Sorted by file type" }
+        if op.mode == "archive" { return "Archived during a cleanup review (\(percent)% sure)" }
+        return "Organized automatically (\(percent)% sure)"
     }
 }

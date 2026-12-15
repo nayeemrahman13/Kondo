@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import OSLog
 
@@ -125,25 +126,37 @@ public struct ModelFileSpec: Sendable, Equatable {
     public let fileName: String
     public let downloadURL: URL
     public let expectedBytes: Int64
+    let sha256: String?
 
-    public init(fileName: String, downloadURL: URL, expectedBytes: Int64) {
+    public init(fileName: String, downloadURL: URL, expectedBytes: Int64, sha256: String? = nil) {
         self.fileName = fileName
         self.downloadURL = downloadURL
         self.expectedBytes = expectedBytes
+        self.sha256 = sha256
+    }
+
+    func isComplete(in directory: URL) -> Bool {
+        let url = directory.appendingPathComponent(fileName)
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return false }
+        return attrs[.type] as? FileAttributeType == .typeRegular
+            && (attrs[.size] as? NSNumber)?.int64Value == expectedBytes
     }
 }
 
 public enum ModelSpec {
+    private static let baseURL = URL(string: "https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/4a181094d1b6addfaa3a0956f78e7ab2aa406a0c/")!
     public static let modelFile = ModelFileSpec(
         fileName: "d1-2B-Q4_K_M.gguf",
-        downloadURL: URL(string: "https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/main/d1-2B-Q4_K_M.gguf")!,
-        expectedBytes: 1_153_000_000
+        downloadURL: baseURL.appendingPathComponent("d1-2B-Q4_K_M.gguf"),
+        expectedBytes: 1_099_629_888,
+        sha256: "adca5789ad30ae6027e8e936749bb9f19673097492ab26fa1c5b69643ca50b4b"
     )
 
     public static let mmprojFile = ModelFileSpec(
         fileName: "mmproj-d1-2B-Q8_0.gguf",
-        downloadURL: URL(string: "https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/main/mmproj-d1-2B-Q8_0.gguf")!,
-        expectedBytes: 212_900_000
+        downloadURL: baseURL.appendingPathComponent("mmproj-d1-2B-Q8_0.gguf"),
+        expectedBytes: 203_031_584,
+        sha256: "62cc6d74fd1e5b1d6b48518566bf4c0cfd2468079a0c096ea323b74eed01e0d1"
     )
 
     public static let allFiles: [ModelFileSpec] = [modelFile, mmprojFile]
@@ -168,18 +181,30 @@ public enum DecisionEngineError: Error, LocalizedError, Sendable {
     case httpError(Int, String)
     case downloadFailed(String)
 
+    /// Shown to people, so it talks about organizing and setup, never the model or engine.
     public var errorDescription: String? {
         switch self {
         case .binaryNotFound:
-            "On-device intelligence engine is unavailable in this build. Please reinstall Kondo."
+            "Part of Kondo is missing. Reinstall Kondo to fix it."
         case .modelNotDownloaded:
-            "On-device intelligence isn't downloaded yet. Click Download in Settings."
-        case .serverStartFailed(let msg):
-            "Could not start on-device intelligence: \(msg)"
-        case .httpError(let code, let body):
-            "On-device intelligence returned an error (HTTP \(code)): \(body)"
-        case .downloadFailed(let msg):
-            "Download failed: \(msg)"
+            "Kondo is still getting ready to organize."
+        case .serverStartFailed:
+            "Kondo couldn’t start organizing. Quit and reopen Kondo."
+        case .httpError:
+            "Kondo ran into a problem while organizing. Try again."
+        case .downloadFailed:
+            "Setup didn’t finish. Check your internet connection and try again."
+        }
+    }
+
+    /// Specifics for logs; never shown in the UI.
+    public var technicalDetail: String {
+        switch self {
+        case .binaryNotFound: "llama-server binary not found"
+        case .modelNotDownloaded: "model files not downloaded"
+        case .serverStartFailed(let msg): "llama-server failed to start: \(msg)"
+        case .httpError(let code, let body): "llama-server HTTP \(code): \(body)"
+        case .downloadFailed(let msg): "model download failed: \(msg)"
         }
     }
 }
@@ -199,9 +224,8 @@ public actor ModelManager {
         modelsDirectory.appendingPathComponent(ModelSpec.mmprojFile.fileName)
     }
 
-    public func isModelReady() -> Bool {
-        let fm = FileManager.default
-        return fm.fileExists(atPath: modelFileURL.path) && fm.fileExists(atPath: mmprojFileURL.path)
+    public nonisolated func isModelReady() -> Bool {
+        ModelSpec.allFiles.allSatisfy { $0.isComplete(in: modelsDirectory) }
     }
 
     public func downloadModels(
@@ -212,9 +236,8 @@ public actor ModelManager {
         var completedBytes: Int64 = 0
         for spec in ModelSpec.allFiles {
             let dest = modelsDirectory.appendingPathComponent(spec.fileName)
-            if FileManager.default.fileExists(atPath: dest.path) {
-                let attrs = (try? FileManager.default.attributesOfItem(atPath: dest.path)) ?? [:]
-                completedBytes += (attrs[.size] as? NSNumber)?.int64Value ?? spec.expectedBytes
+            if spec.isComplete(in: modelsDirectory) {
+                completedBytes += spec.expectedBytes
                 onProgress(ModelDownloadProgress(
                     currentFile: spec.fileName,
                     bytesDownloaded: completedBytes,
@@ -224,19 +247,22 @@ public actor ModelManager {
             }
 
             let partURL = modelsDirectory.appendingPathComponent("\(spec.fileName).part")
-            try? FileManager.default.removeItem(at: partURL)
-            FileManager.default.createFile(atPath: partURL.path, contents: nil)
+            if unlink(partURL.path) != 0 && errno != ENOENT {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try Data().write(to: partURL, options: .withoutOverwriting)
+            defer { unlink(partURL.path) }
 
             let (bytesStream, response) = try await URLSession.shared.bytes(from: spec.downloadURL)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.expectedContentLength < 0 || http.expectedContentLength == spec.expectedBytes else {
                 throw DecisionEngineError.downloadFailed("HTTP error downloading \(spec.fileName)")
             }
-            let expectedLength = http.expectedContentLength > 0 ? http.expectedContentLength : spec.expectedBytes
-            let totalTarget = max(ModelSpec.totalExpectedBytes, completedBytes + expectedLength)
 
             let handle = try FileHandle(forWritingTo: partURL)
             defer { try? handle.close() }
 
+            var digest = SHA256()
             var buffer = Data()
             buffer.reserveCapacity(262_144)
             var fileDownloaded: Int64 = 0
@@ -245,6 +271,10 @@ public actor ModelManager {
             for try await byte in bytesStream {
                 buffer.append(byte)
                 if buffer.count >= 262_144 {
+                    guard fileDownloaded + Int64(buffer.count) <= spec.expectedBytes else {
+                        throw DecisionEngineError.downloadFailed("Oversized file: \(spec.fileName)")
+                    }
+                    digest.update(data: buffer)
                     try handle.write(contentsOf: buffer)
                     fileDownloaded += Int64(buffer.count)
                     buffer.removeAll(keepingCapacity: true)
@@ -253,26 +283,35 @@ public actor ModelManager {
                         onProgress(ModelDownloadProgress(
                             currentFile: spec.fileName,
                             bytesDownloaded: completedBytes + fileDownloaded,
-                            totalBytes: totalTarget
+                            totalBytes: ModelSpec.totalExpectedBytes
                         ))
                     }
                 }
             }
             if !buffer.isEmpty {
+                digest.update(data: buffer)
                 try handle.write(contentsOf: buffer)
                 fileDownloaded += Int64(buffer.count)
             }
             try handle.close()
 
-            if FileManager.default.fileExists(atPath: dest.path) {
-                try FileManager.default.removeItem(at: dest)
+            let checksum = digest.finalize().map { String(format: "%02x", $0) }.joined()
+            guard fileDownloaded == spec.expectedBytes, checksum == spec.sha256 else {
+                throw DecisionEngineError.downloadFailed("Invalid content: \(spec.fileName)")
             }
-            try FileManager.default.moveItem(at: partURL, to: dest)
+            if FileManager.default.fileExists(atPath: dest.path) {
+                guard try dest.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                    throw CocoaError(.fileWriteFileExists)
+                }
+                _ = try FileManager.default.replaceItemAt(dest, withItemAt: partURL)
+            } else {
+                try FileManager.default.moveItem(at: partURL, to: dest)
+            }
             completedBytes += fileDownloaded
             onProgress(ModelDownloadProgress(
                 currentFile: spec.fileName,
                 bytesDownloaded: completedBytes,
-                totalBytes: max(totalTarget, completedBytes)
+                totalBytes: ModelSpec.totalExpectedBytes
             ))
         }
     }

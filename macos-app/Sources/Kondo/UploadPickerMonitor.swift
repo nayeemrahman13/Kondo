@@ -913,6 +913,7 @@ final class UploadPickerMonitor {
     private var activeFilterMode: AppliedFilterMode?
     private var ownerPID: pid_t?
     private var isRunning = false
+    private var loggedWaitingForAccessibility = false
 
     private var configProvider: () -> KondoConfig
     private var engineProvider: () -> (any DecisionEngine)?
@@ -988,7 +989,7 @@ final class UploadPickerMonitor {
             }
         }
 
-        if let currentFront = NSWorkspace.shared.frontmostApplication, AccessibilityTools.isTrusted() {
+        if configProvider().uploadFilteringEnabled, let currentFront = NSWorkspace.shared.frontmostApplication, AccessibilityTools.isTrusted() {
             let appEl = AXUIElementCreateApplication(currentFront.processIdentifier)
             enableAppAccessibilityIfNeeded(currentFront, appElement: appEl)
             let bid = (currentFront.bundleIdentifier ?? "").lowercased()
@@ -1001,7 +1002,7 @@ final class UploadPickerMonitor {
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
             let loc = NSEvent.mouseLocation
             Task { @MainActor [weak self] in
-                guard let self, self.configProvider().uploadHelperEnabled, AccessibilityTools.isTrusted() else { return }
+                guard let self, self.configProvider().uploadFilteringEnabled, AccessibilityTools.isTrusted() else { return }
                 if let captured = captureClickSnapshot(at: loc) {
                     self.lastClick = captured.snapshot
                     self.lastClickElement = captured.hitElement
@@ -1035,7 +1036,7 @@ final class UploadPickerMonitor {
     }
 
     private func handleAppActivated(_ app: NSRunningApplication) {
-        if AccessibilityTools.isTrusted() {
+        if configProvider().uploadFilteringEnabled, AccessibilityTools.isTrusted() {
             let appEl = AXUIElementCreateApplication(app.processIdentifier)
             enableAppAccessibilityIfNeeded(app, appElement: appEl)
         }
@@ -1063,7 +1064,15 @@ final class UploadPickerMonitor {
 
     private func tick() {
         let config = configProvider()
-        guard config.uploadHelperEnabled, AccessibilityTools.isTrusted() else {
+        let trusted = config.uploadFilteringEnabled && AccessibilityTools.isTrusted()
+        if config.uploadFilteringEnabled, !trusted, !loggedWaitingForAccessibility {
+            // The app surfaces this via the menu bar badge and Settings; log it so it's visible in Console too.
+            Self.logger.notice("Upload helper is on but paused: waiting for Accessibility access")
+            loggedWaitingForAccessibility = true
+        } else if trusted || !config.uploadFilteringEnabled {
+            loggedWaitingForAccessibility = false
+        }
+        guard trusted else {
             lastClick = nil
             lastClickElement = nil
             if handledPanelHash != nil {
@@ -1131,7 +1140,6 @@ final class UploadPickerMonitor {
         }
 
         let watchURL = config.watchDirectoryURL
-        guard config.autoFilterOpenPanel else { return }
         let autoSearch = config.autoSearchOpenPanel
         let engine = engineProvider()
 
@@ -1182,7 +1190,7 @@ final class UploadPickerMonitor {
                 catalog: catalog
             )
             guard !Task.isCancelled, let self, self.isRunning,
-                  self.configProvider().uploadHelperEnabled, self.configProvider().autoFilterOpenPanel,
+                  self.configProvider().uploadFilteringEnabled,
                   self.handledPanelHash == panelHash,
                   let panel = self.activePanel else { return }
 

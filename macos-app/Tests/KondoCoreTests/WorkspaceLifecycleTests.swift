@@ -88,6 +88,28 @@ private actor ReadyFiles {
     func add(_ url: URL) { urls.insert(url) }
 }
 
+@Test func setupReplayOnlyDeliversFilesStillInWatchedFolders() async throws {
+    let fixture = try WorkspaceFixture()
+    defer { fixture.remove() }
+    let download = try fixture.file("Downloads/new.txt")
+    let removed = try fixture.file("Downloads/removed.txt")
+    let temporary = try fixture.file("Downloads/new.part")
+    let outside = try fixture.file("OldFolder/new.txt")
+    try FileManager.default.removeItem(at: removed)
+    _ = try fixture.file("Downloads/unrelated.txt")
+    let ready = ReadyFiles()
+    let watcher = DownloadsWatcher(watchDirectoryURL: download.deletingLastPathComponent(),
+        stabilizeSeconds: 0.25, gracePeriodSeconds: 60) { await ready.add($0) }
+    watcher.start()
+    defer { watcher.stop() }
+    watcher.recheck([download, removed, temporary, outside])
+    for _ in 0..<40 {
+        if await ready.urls.contains(download) { break }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+    #expect(await ready.urls == [download])
+}
+
 @Test func workspaceWatcherDeliversMultipleRootsAndNestedCaptures() async throws {
     let fixture = try WorkspaceFixture()
     defer { fixture.remove() }

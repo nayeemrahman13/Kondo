@@ -126,7 +126,17 @@ public final class DownloadsWatcher: @unchecked Sendable {
         }
     }
 
-    private func handleEvent(path: String) {
+    /// Files deferred during setup may have moved, changed, or left the watched roots.
+    public func recheck(_ files: Set<URL>) {
+        queue.async { [weak self] in
+            guard let self, self.streamRef != nil else { return }
+            for file in files {
+                self.handleEvent(path: file.path, grace: self.pendingTasks[file.path] == nil ? 0 : nil)
+            }
+        }
+    }
+
+    private func handleEvent(path: String, grace: Double? = nil) {
         // FSEvents reports real paths, matching the canonical roots.
         let url = URL(fileURLWithPath: path)
         guard watchDirectoryURLs.contains(where: { root in
@@ -150,14 +160,14 @@ public final class DownloadsWatcher: @unchecked Sendable {
         pendingTasks[key]?.task.cancel()
 
         let stabilize = stabilizeSeconds
-        let grace = gracePeriodSeconds
+        let delay = grace ?? gracePeriodSeconds
         let callback = onFileReady
 
         let id = UUID()
         let task = Task { [weak self] in
             defer { self?.clearPending(key: key, id: id) }
-            if grace > 0 {
-                try? await Task.sleep(for: .seconds(grace))
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
             }
             guard !Task.isCancelled else { return }
 

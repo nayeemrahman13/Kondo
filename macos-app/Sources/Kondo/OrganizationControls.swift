@@ -8,14 +8,23 @@ struct KondoIcon: View {
     private static let image = Bundle.main.url(forResource: "AppIcon", withExtension: "png")
         .flatMap(NSImage.init(contentsOf:)) ?? NSApp.applicationIconImage ?? NSImage()
 
-    static func menuBarImage() -> NSImage {
+    /// `needsAttention` adds a small orange dot, cut out of the icon so it stays legible on any menu bar.
+    static func menuBarImage(needsAttention: Bool = false) -> NSImage {
         let icon = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { bounds in
             image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1,
                        respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            if needsAttention, let context = NSGraphicsContext.current {
+                let dot = NSRect(x: bounds.maxX - 7, y: bounds.maxY - 7, width: 7, height: 7)
+                context.compositingOperation = .clear
+                NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
+                context.compositingOperation = .sourceOver
+                NSColor.systemOrange.setFill()
+                NSBezierPath(ovalIn: dot).fill()
+            }
             return true
         }
         icon.isTemplate = false
-        icon.accessibilityDescription = "Kondo"
+        icon.accessibilityDescription = needsAttention ? "Kondo, needs attention" : "Kondo"
         return icon
     }
 
@@ -79,7 +88,7 @@ struct OrganizationControls: View {
             .onChange(of: state.config.mode) { state.saveConfig() }
 
             example
-            Text(explanation)
+            Text(state.config.mode.subtitle)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -135,14 +144,6 @@ struct OrganizationControls: View {
         }
     }
 
-    private var explanation: String {
-        switch state.config.mode {
-        case .tags: "Add Finder tags and leave files in place."
-        case .folders: "Move files into category folders without adding tags."
-        case .both: "Add Finder tags and move files into category folders."
-        }
-    }
-
     private var example: some View {
         let category = state.config.category(for: "receipts")
         let mode = state.config.mode
@@ -175,57 +176,174 @@ struct OrganizationControls: View {
 
 struct UploadControls: View {
     @Bindable var state: AppState
+    /// Makes "Open System Settings…" the window's default (Return) action while access is missing.
+    var permissionIsDefaultAction = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum PermissionState { case notNeeded, granted, required }
+
+    private var permissionState: PermissionState {
+        if !state.config.uploadFilteringEnabled { return .notNeeded }
+        return state.uploadHelperNeedsAccessibility ? .required : .granted
+    }
 
     var body: some View {
-        Toggle("Find matching files in upload dialogs", isOn: $state.config.uploadHelperEnabled)
+        Toggle("Find matching files in upload dialogs", isOn: $state.config.uploadHelperEnabled.animation(permissionAnimation))
             .onChange(of: state.config.uploadHelperEnabled) { state.saveConfig() }
         Toggle("Filter the file list automatically", isOn: $state.config.autoFilterOpenPanel)
             .disabled(!state.config.uploadHelperEnabled)
             .onChange(of: state.config.autoFilterOpenPanel) { state.saveConfig() }
 
-        LabeledContent {
-            if state.isAccessibilityTrusted {
-                Label("Granted", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
-            } else {
-                Button("Open System Settings…") { state.requestAccessibilityPermission() }
-                    .disabled(!state.config.uploadHelperEnabled)
+        Group {
+            switch permissionState {
+            case .required:
+                AccessibilityRequiredCard(state: state, isDefaultAction: permissionIsDefaultAction)
+            case .granted:
+                LabeledContent {
+                    Label("Granted", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .symbolEffect(.bounce, options: .nonRepeating, value: state.isAccessibilityTrusted)
+                } label: {
+                    Text("Accessibility access")
+                    Text("The upload helper is ready to use.")
+                }
+            case .notNeeded:
+                LabeledContent {
+                    Text("Not needed").foregroundStyle(.secondary)
+                } label: {
+                    Text("Accessibility access")
+                    Text("Only automatic upload filtering needs this permission.")
+                }
             }
-        } label: {
-            Text("Accessibility access")
-            Text("Kondo uses this permission to read upload prompts and control the file dialog.")
+        }
+        .transition(.opacity)
+        .animation(permissionAnimation, value: permissionState)
+    }
+
+    private var permissionAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 1)
+    }
+}
+
+/// Shown while the upload helper is on but macOS hasn't granted Accessibility. It explains why the
+/// permission matters and exactly where to turn it on; AppState polling flips it to "Granted".
+struct AccessibilityRequiredCard: View {
+    let state: AppState
+    var isDefaultAction = false
+    @State private var openedSettings = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Allow Accessibility for the upload helper").font(.headline)
+                    Text("Kondo uses it to notice upload dialogs and narrow the file list. Until you allow it, the upload helper stays paused.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                instruction(1, Text("Click **Open System Settings**."))
+                instruction(2, Text("Under Privacy & Security › Accessibility, turn on **Kondo**."))
+                instruction(3, Text("Come back here. This updates on its own."))
+            }
+            .padding(.leading, 26)
+
+            HStack(spacing: 8) {
+                if openedSettings {
+                    ProgressView().controlSize(.small)
+                    Text("Waiting for access…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
+                }
+                Spacer(minLength: 0)
+                Button("Open System Settings…") {
+                    openedSettings = true
+                    state.requestAccessibilityPermission()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(isDefaultAction ? .defaultAction : nil)
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func instruction(_ number: Int, _ text: Text) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("\(number)")
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(.quaternary))
+                .accessibilityHidden(true)
+            text
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-struct ModelControls: View {
+extension View {
+    /// Grouped-form footers on macOS sit trailing-aligned in primary text; explanations read better
+    /// as leading, secondary text under the section.
+    func formFooterStyle() -> some View {
+        font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SetupProgress: View {
+    let state: AppState
+
+    var body: some View {
+        ProgressView(value: state.downloadProgress?.fractionCompleted ?? 0)
+            .progressViewStyle(.linear)
+            .accessibilityLabel("Organizing setup")
+            .accessibilityValue("\(state.modelDownloadPercent ?? 0) percent")
+    }
+}
+
+struct OrganizingSetupControls: View {
     let state: AppState
 
     var body: some View {
         LabeledContent {
             if state.isModelReady {
-                Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Label("Ready", systemImage: "checkmark.circle.fill")
+                    .labelStyle(StatusLabelStyle(tint: .green))
             } else if state.isDownloadingModel {
-                if let progress = state.downloadProgress {
-                    ProgressView(value: progress.fractionCompleted)
+                HStack(spacing: 8) {
+                    SetupProgress(state: state)
                         .frame(width: 105)
-                        .help(progress.currentFile)
-                    Text(progress.fractionCompleted, format: .percent.precision(.fractionLength(0)))
+                    Text("\(state.modelDownloadPercent ?? 0)%")
                         .monospacedDigit()
-                } else {
-                    ProgressView().controlSize(.small)
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 34, alignment: .trailing)
+                        .accessibilityHidden(true)
                 }
             } else {
-                Button(state.downloadError == nil ? "Download Model" : "Try Again") {
-                    state.downloadModel()
-                }
-                .buttonStyle(.borderedProminent)
+                Button("Try Again") { state.installModel() }
             }
         } label: {
-            Text("On-device model")
-            Text(state.isModelReady ? "Liquid AI d1-2B running locally on this Mac." : "Liquid AI d1-2B (~1.3 GB) for local on-device decisions.")
-        }
-        if let error = state.downloadError {
-            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            Text("Organizing")
+            if state.isModelReady {
+                Text("Runs only on this Mac.")
+            } else if state.isDownloadingModel {
+                Text("Getting ready to organize. One-time download, about \(AppState.setupSize).")
+            } else {
+                Label(state.downloadError ?? "Setup hasn’t finished yet.", systemImage: "exclamationmark.triangle.fill")
+                    .labelStyle(StatusLabelStyle(tint: .orange))
+            }
         }
     }
 }

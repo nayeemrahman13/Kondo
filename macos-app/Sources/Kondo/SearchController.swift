@@ -11,12 +11,34 @@ enum SearchShortcut: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    var displayLabel: String {
+    var displayLabel: String { keycaps.joined() }
+
+    var keycaps: [String] {
+        var keys: [String] = []
+        if menuModifiers.contains(.control) { keys.append("⌃") }
+        if menuModifiers.contains(.option) { keys.append("⌥") }
+        if menuModifiers.contains(.shift) { keys.append("⇧") }
+        keys.append(menuKeyEquivalent == " " ? "Space" : menuKeyEquivalent.uppercased())
+        return keys
+    }
+
+    var spokenLabel: String {
+        keycaps.map { ["⌃": "Control", "⌥": "Option", "⇧": "Shift"][$0] ?? $0 }.joined(separator: " ")
+    }
+
+    var menuKeyEquivalent: String {
         switch self {
-        case .controlOptionK: "⌃⌥K"
-        case .controlOptionF: "⌃⌥F"
-        case .optionShiftSpace: "⌥⇧Space"
-        case .controlShiftSpace: "⌃⇧Space"
+        case .controlOptionK: "k"
+        case .controlOptionF: "f"
+        case .optionShiftSpace, .controlShiftSpace: " "
+        }
+    }
+
+    var menuModifiers: NSEvent.ModifierFlags {
+        switch self {
+        case .controlOptionK, .controlOptionF: [.control, .option]
+        case .optionShiftSpace: [.option, .shift]
+        case .controlShiftSpace: [.control, .shift]
         }
     }
 
@@ -29,15 +51,15 @@ enum SearchShortcut: String, CaseIterable, Identifiable, Sendable {
     }
 
     var carbonModifiers: UInt32 {
-        switch self {
-        case .controlOptionK, .controlOptionF: UInt32(controlKey | optionKey)
-        case .optionShiftSpace: UInt32(optionKey | shiftKey)
-        case .controlShiftSpace: UInt32(controlKey | shiftKey)
-        }
+        var flags = 0
+        if menuModifiers.contains(.control) { flags |= controlKey }
+        if menuModifiers.contains(.option) { flags |= optionKey }
+        if menuModifiers.contains(.shift) { flags |= shiftKey }
+        return UInt32(flags)
     }
 }
 
-private final class SearchPanel: NSPanel {
+final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
@@ -108,7 +130,7 @@ final class SearchController: NSObject, NSWindowDelegate {
             }
         )
         model.dismiss = { [weak self] in self?.dismiss() }
-        let window = SearchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+        let window = KeyablePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
         window.title = "Find a File"
         window.level = .floating
