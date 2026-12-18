@@ -1,4 +1,4 @@
-"""Typer CLI for Downloads Manager powered by LiquidAI/d1-2B-MLX-8bit."""
+"""Typer CLI for Downloads Manager powered by LiquidAI/d1-2B-MLX-4bit."""
 
 from __future__ import annotations
 
@@ -141,6 +141,30 @@ def _render_decisions_table(
     console.print(table)
 
 
+def _is_seen(ledger: Ledger, path: Path, *, include_dry_run: bool) -> bool:
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    return ledger.is_file_seen(
+        path,
+        inode=st.st_ino,
+        size=st.st_size,
+        mtime_ns=st.st_mtime_ns,
+        include_dry_run=include_dry_run,
+    )
+
+
+def _record_status(ledger: Ledger, path: Path, status: str) -> None:
+    try:
+        st = path.stat()
+    except OSError:
+        return
+    ledger.record_seen(
+        path, inode=st.st_ino, size=st.st_size, mtime_ns=st.st_mtime_ns, status=status
+    )
+
+
 def _scan_directory(
     directory: Path,
     *,
@@ -151,6 +175,7 @@ def _scan_directory(
     model_id: str | None,
     config_path: Path | None,
     json_output: bool,
+    rescan: bool = False,
 ) -> tuple[list[FileDecision], list[dict[str, Any]]]:
     target_dir = directory.expanduser().resolve()
     if not target_dir.is_dir():
@@ -167,12 +192,24 @@ def _scan_directory(
     planner = DownloadsPlanner(engine=engine, config=cfg)
     ledger = Ledger(target_dir / DEFAULT_DB_NAME)
 
-    candidates = sorted(
+    all_candidates = sorted(
         p for p in target_dir.iterdir() if is_candidate_file(p, target_dir, cfg)
     )
+    candidates = all_candidates
+    if not rescan:
+        candidates = [
+            p
+            for p in all_candidates
+            if not _is_seen(ledger, p, include_dry_run=not apply)
+        ]
     if not candidates:
         if json_output:
             typer.echo("[]")
+        elif all_candidates and not rescan:
+            console.print(
+                f"[dim]No new files to classify in {target_dir} "
+                f"(already reviewed; pass --rescan to re-evaluate everything).[/dim]"
+            )
         else:
             console.print(f"[dim]No candidate files found in {target_dir}[/dim]")
         return [], []
@@ -193,6 +230,12 @@ def _scan_directory(
         )
         decisions.append(dec)
         outcomes.append(out)
+
+        status = out.get("status")
+        if status in {"review_left_in_place", "noop", "skipped"}:
+            _record_status(ledger, path, "review" if apply else "dry_run")
+        elif not apply:
+            _record_status(ledger, path, "dry_run")
 
     if json_output:
         payload = [
@@ -220,8 +263,16 @@ def scan(
     model: str | None = typer.Option(None, "--model", help="Hugging Face MLX d1 model id."),
     config: Path | None = typer.Option(None, "--config", help="Optional path to folders.toml config file."),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+    rescan: bool = typer.Option(
+        False, "--rescan/--no-rescan",
+        help="Re-evaluate every file, including ones already reviewed or applied.",
+    ),
 ) -> None:
-    """Scan a directory and plan or apply file organization."""
+    """Scan a directory and plan or apply file organization.
+
+    By default only files not yet reviewed are classified; pass --rescan to
+    re-evaluate everything.
+    """
     _scan_directory(
         directory,
         apply=apply,
@@ -231,6 +282,7 @@ def scan(
         model_id=model,
         config_path=config,
         json_output=json_output,
+        rescan=rescan,
     )
 
 
@@ -376,6 +428,7 @@ def demo(
         model_id=model,
         config_path=config,
         json_output=False,
+        rescan=True,
     )
     mode_flag = f" --mode {mode}" if mode else ""
     console.print(

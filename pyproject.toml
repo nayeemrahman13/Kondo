@@ -33,5 +33,5 @@ packages = ["src/downloads_manager"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "integration: marks tests that download and run the real d1-2B-MLX-8bit model",
+    "integration: marks tests that download and run the real d1-2B-MLX-4bit model",
 ]

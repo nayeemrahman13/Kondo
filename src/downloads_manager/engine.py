@@ -24,9 +24,9 @@ class DecisionEngine(Protocol):
 
 
 class D1MlxEngine:
-    """Lazy-loading Apple Silicon MLX backend for LiquidAI/d1-2B-MLX-8bit."""
+    """Lazy-loading Apple Silicon MLX backend for LiquidAI/d1-2B-MLX-4bit."""
 
-    def __init__(self, model_id: str = "LiquidAI/d1-2B-MLX-8bit") -> None:
+    def __init__(self, model_id: str = "LiquidAI/d1-2B-MLX-4bit") -> None:
         self.model_id = model_id
         self._model: Any = None
         self._processor: Any = None

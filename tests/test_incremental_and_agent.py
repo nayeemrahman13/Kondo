@@ -234,3 +234,85 @@ def test_retry_review_clears_only_review_entries(tmp_path: Path) -> None:
     assert base_file.exists()
     assert (tmp_path / "Documents" / "held_doc.txt").exists()
     assert ledger.count_seen_by_status() == {"baseline": 1}
+
+
+def test_dry_run_repeat_wakes_skip_already_reviewed_files(tmp_path: Path) -> None:
+    cfg = _fast_config()
+    ledger = Ledger(tmp_path / DEFAULT_DB_NAME)
+    ledger.baseline_files([])
+
+    doc = tmp_path / "invoice.txt"
+    doc.write_text("invoice")
+
+    engine = _mock_engine_factory(default_folder="documents", conf=0.95)
+    res1 = process_new_downloads(
+        tmp_path, DownloadsPlanner(engine, cfg), ledger, cfg, apply=False
+    )
+    assert res1["status"] == "processed"
+    assert doc.exists()
+    assert ledger.count_seen_by_status().get("dry_run") == 1
+
+    calls_after_first = len(engine.calls)
+    res2 = process_new_downloads(
+        tmp_path, DownloadsPlanner(engine, cfg), ledger, cfg, apply=False
+    )
+    assert res2["status"] == "no_changes"
+    assert len(engine.calls) == calls_after_first
+
+    apply_engine = _mock_engine_factory(default_folder="documents", conf=0.95)
+    res3 = process_new_downloads(
+        tmp_path, DownloadsPlanner(apply_engine, cfg), ledger, cfg, apply=True
+    )
+    assert res3["status"] == "processed"
+    assert res3["moved_count"] == 1
+    assert (tmp_path / "Documents" / "invoice.txt").exists()
+    assert not doc.exists()
+
+
+def test_scan_skips_reviewed_files_until_rescan(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from downloads_manager import cli as cli_module
+    from downloads_manager.cli import _scan_directory
+
+    doc = tmp_path / "invoice.txt"
+    doc.write_text("invoice")
+
+    engines: list[FakeDecisionEngine] = []
+
+    def fake_engine(model_id: str | None = None) -> FakeDecisionEngine:
+        engine = _mock_engine_factory(default_folder="documents", conf=0.95)
+        engines.append(engine)
+        return engine
+
+    monkeypatch.setattr(cli_module, "D1MlxEngine", fake_engine)
+
+    def run_scan(*, apply: bool, rescan: bool = False):
+        return _scan_directory(
+            tmp_path,
+            apply=apply,
+            mode=None,
+            threshold=None,
+            move_review=None,
+            model_id=None,
+            config_path=None,
+            json_output=True,
+            rescan=rescan,
+        )
+
+    decisions1, _ = run_scan(apply=False)
+    assert len(decisions1) == 1
+    assert engines[-1].calls
+
+    decisions2, _ = run_scan(apply=False)
+    assert decisions2 == []
+    assert engines[-1].calls == []
+
+    decisions3, _ = run_scan(apply=False, rescan=True)
+    assert len(decisions3) == 1
+    assert engines[-1].calls
+
+    decisions4, _ = run_scan(apply=True)
+    assert len(decisions4) == 1
+    assert (tmp_path / "Documents" / "invoice.txt").exists()
+    assert not doc.exists()

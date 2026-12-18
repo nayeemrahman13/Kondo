@@ -158,9 +158,6 @@ public enum ModelSpec {
         expectedBytes: 203_031_584,
         sha256: "62cc6d74fd1e5b1d6b48518566bf4c0cfd2468079a0c096ea323b74eed01e0d1"
     )
-
-    public static let allFiles: [ModelFileSpec] = [modelFile, mmprojFile]
-    public static let totalExpectedBytes: Int64 = modelFile.expectedBytes + mmprojFile.expectedBytes
 }
 
 public struct ModelDownloadProgress: Sendable, Equatable {
@@ -225,23 +222,41 @@ public actor ModelManager {
     }
 
     public nonisolated func isModelReady() -> Bool {
-        ModelSpec.allFiles.allSatisfy { $0.isComplete(in: modelsDirectory) }
+        ModelSpec.modelFile.isComplete(in: modelsDirectory)
+    }
+
+    public nonisolated func isVisionReady() -> Bool {
+        ModelSpec.mmprojFile.isComplete(in: modelsDirectory)
     }
 
     public func downloadModels(
         onProgress: @escaping @Sendable (ModelDownloadProgress) -> Void
     ) async throws {
+        try await download(files: [ModelSpec.modelFile], onProgress: onProgress)
+    }
+
+    public func downloadVisionModel(
+        onProgress: @escaping @Sendable (ModelDownloadProgress) -> Void = { _ in }
+    ) async throws {
+        try await download(files: [ModelSpec.mmprojFile], onProgress: onProgress)
+    }
+
+    private func download(
+        files: [ModelFileSpec],
+        onProgress: @escaping @Sendable (ModelDownloadProgress) -> Void
+    ) async throws {
         try FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
+        let totalBytes = files.reduce(Int64(0)) { $0 + $1.expectedBytes }
 
         var completedBytes: Int64 = 0
-        for spec in ModelSpec.allFiles {
+        for spec in files {
             let dest = modelsDirectory.appendingPathComponent(spec.fileName)
             if spec.isComplete(in: modelsDirectory) {
                 completedBytes += spec.expectedBytes
                 onProgress(ModelDownloadProgress(
                     currentFile: spec.fileName,
                     bytesDownloaded: completedBytes,
-                    totalBytes: ModelSpec.totalExpectedBytes
+                    totalBytes: totalBytes
                 ))
                 continue
             }
@@ -283,7 +298,7 @@ public actor ModelManager {
                         onProgress(ModelDownloadProgress(
                             currentFile: spec.fileName,
                             bytesDownloaded: completedBytes + fileDownloaded,
-                            totalBytes: ModelSpec.totalExpectedBytes
+                            totalBytes: totalBytes
                         ))
                     }
                 }
@@ -311,7 +326,7 @@ public actor ModelManager {
             onProgress(ModelDownloadProgress(
                 currentFile: spec.fileName,
                 bytesDownloaded: completedBytes,
-                totalBytes: ModelSpec.totalExpectedBytes
+                totalBytes: totalBytes
             ))
         }
     }
@@ -493,8 +508,14 @@ public actor LlamaServerEngine: DecisionEngine {
         let modelURL = modelsDirectory.appendingPathComponent(ModelSpec.modelFile.fileName)
         let mmprojURL = modelsDirectory.appendingPathComponent(ModelSpec.mmprojFile.fileName)
         let fm = FileManager.default
-        guard fm.fileExists(atPath: modelURL.path), !needsVision || fm.fileExists(atPath: mmprojURL.path) else {
+        guard fm.fileExists(atPath: modelURL.path) else {
             throw DecisionEngineError.modelNotDownloaded
+        }
+        if needsVision && !ModelSpec.mmprojFile.isComplete(in: modelsDirectory) {
+            // The vision adapter is deferred out of first-launch setup; the first
+            // image-bearing request fetches it once.
+            Self.logger.info("Downloading vision adapter on first use")
+            try await ModelManager(modelsDirectory: modelsDirectory).downloadVisionModel()
         }
 
         stopServer()

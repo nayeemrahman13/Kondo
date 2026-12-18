@@ -247,23 +247,34 @@ class Ledger:
         inode: int,
         size: int,
         mtime_ns: int,
+        include_dry_run: bool = False,
     ) -> bool:
-        """Return True if path matches an exact seen fingerprint (inode, size, mtime_ns)."""
+        """Return True if path matches an exact seen fingerprint (inode, size, mtime_ns).
+
+        Rows recorded as `dry_run` only count when include_dry_run is True, so a
+        dry-run pass can skip files it already reviewed while a later apply pass
+        still processes them for real.
+        """
         with self._connect() as conn:
             row = conn.execute(
                 """
-                SELECT inode, size, mtime_ns FROM seen_files
+                SELECT inode, size, mtime_ns, status FROM seen_files
                 WHERE path = ? LIMIT 1
                 """,
                 (str(path),),
             ).fetchone()
         if row is None:
             return False
-        return (
+        if not (
             int(row["inode"]) == int(inode)
             and int(row["size"]) == int(size)
             and int(row["mtime_ns"]) == int(mtime_ns)
-        )
+        ):
+            return False
+        status = str(row["status"])
+        if status == "dry_run":
+            return include_dry_run
+        return True
 
     def baseline_files(self, paths: list[Path]) -> int:
         """Snapshot existing files as 'baseline' and mark baseline initialized."""

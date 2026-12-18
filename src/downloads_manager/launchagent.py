@@ -45,7 +45,7 @@ def build_launchagent_plist(
     threshold: float = 0.75,
     move_review: bool = False,
     notify: bool = True,
-    model_id: str = "LiquidAI/d1-2B-MLX-8bit",
+    model_id: str = "LiquidAI/d1-2B-MLX-4bit",
     config_path: Path | None = None,
     throttle_interval: int = 5,
 ) -> dict[str, Any]:

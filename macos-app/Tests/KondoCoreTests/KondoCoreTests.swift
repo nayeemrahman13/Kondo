@@ -107,22 +107,34 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
     #expect(!KondoConfig(autoFilterOpenPanel: false).uploadFilteringEnabled)
 }
 
-@Test func setupRequiresBothCompleteFiles() async throws {
+@Test func setupRequiresTextModelAndDefersVisionAdapter() async throws {
     let dir = try makeTempDir()
     defer { try? FileManager.default.removeItem(at: dir) }
     let manager = ModelManager(modelsDirectory: dir)
-    for spec in ModelSpec.allFiles {
-        #expect(!manager.isModelReady())
-        let url = dir.appendingPathComponent(spec.fileName)
-        try Data("incomplete".utf8).write(to: url)
-        #expect(!manager.isModelReady())
-        let handle = try FileHandle(forWritingTo: url)
-        try handle.truncate(atOffset: UInt64(spec.expectedBytes))
-        try handle.close()
-    }
+    #expect(!manager.isModelReady())
+    #expect(!manager.isVisionReady())
+
+    let url = dir.appendingPathComponent(ModelSpec.modelFile.fileName)
+    try Data("incomplete".utf8).write(to: url)
+    #expect(!manager.isModelReady())
+    let handle = try FileHandle(forWritingTo: url)
+    try handle.truncate(atOffset: UInt64(ModelSpec.modelFile.expectedBytes))
+    try handle.close()
+
     #expect(manager.isModelReady())
+    #expect(!manager.isVisionReady())
     try await manager.downloadModels { progress in
-        #expect(progress.totalBytes == 1_302_661_472)
+        #expect(progress.totalBytes == ModelSpec.modelFile.expectedBytes)
+    }
+
+    let visionURL = dir.appendingPathComponent(ModelSpec.mmprojFile.fileName)
+    try Data("incomplete".utf8).write(to: visionURL)
+    let visionHandle = try FileHandle(forWritingTo: visionURL)
+    try visionHandle.truncate(atOffset: UInt64(ModelSpec.mmprojFile.expectedBytes))
+    try visionHandle.close()
+    #expect(manager.isVisionReady())
+    try await manager.downloadVisionModel { progress in
+        #expect(progress.totalBytes == ModelSpec.mmprojFile.expectedBytes)
     }
 }
 

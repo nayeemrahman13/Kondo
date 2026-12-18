@@ -1,4 +1,4 @@
-"""End-to-end integration test running the real LiquidAI/d1-2B-MLX-8bit model."""
+"""End-to-end integration test running the real LiquidAI/d1-2B-MLX-4bit model."""
 
 from __future__ import annotations
 

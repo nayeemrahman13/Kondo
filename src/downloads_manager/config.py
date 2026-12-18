@@ -188,7 +188,7 @@ VALID_MODES: frozenset[str] = frozenset({"folders", "tags", "both"})
 class ManagerConfig:
     """Runtime settings for classification, naming, safety gating, and watching."""
 
-    model_id: str = "LiquidAI/d1-2B-MLX-8bit"
+    model_id: str = "LiquidAI/d1-2B-MLX-4bit"
     mode: str = "folders"  # "folders" | "tags" | "both"
     confidence_threshold: float = 0.75
     tag_threshold: float = 0.55

@@ -16,14 +16,22 @@ No cloud APIs, no file uploads, and zero generative-LLM JSON parsing — Kondo r
 2. **Contextual file retrieval**. Kondo keeps an in-memory list of filenames, Finder tags, Spotlight keywords, and modification dates in the watched folder and one level of subfolders. File events refresh the list. With the upload helper and Accessibility enabled, supported macOS file dialogs use the clicked field, nearby instructions, and window context to narrow matches. Explicit format lists such as “Accepted file types: PDF, DOCX” restrict candidates. Use Clear to remove a filter. You choose the file and submit it yourself.
 3. **Menu bar controls**: Find a file, check setup progress, or open Settings from the menu bar. The icon is on by default for new installations. Hide it in **Settings → General** and reopen Kondo from Applications to change settings later. Accessibility is optional and only needed for automatic upload filtering.
 
+## Why does Kondo need a local model?
+
+Kondo reads your files to tag them. Text from PDFs and documents, OCR from screenshots and scans, image thumbnails, the site a file came from, and file metadata. For tax forms, bank statements, API keys, and screenshots of private conversations, we believe that should never leave your Mac. The model (LiquidAI d1-2B, about 1.1 GB up front) runs entirely on your machine. No account, no API key, no per-file bill, and it works offline.
+
+Rules and Spotlight do part of this job. Installers and obvious filenames don't need a model, and Kondo tries those first. The model earns its disk space on judgment calls. Telling an unpaid bill from a paid receipt, naming a screenshot from what's actually in it, ranking which file an "Upload Resume" dialog wants, and flagging sensitive files by their contents rather than their filenames. With a confidence score, so it says "not sure, review this" instead of guessing.
+
+A cloud version would meter every download, send your W-2 to someone else's servers, and break the day a provider retires a model. We'd rather ship 1.3 GB.
+
 ---
 
 ## Repository Structure
 
-This monorepo contains both the **native SwiftUI macOS app** and the **Python CLI**:
+This monorepo contains the **native SwiftUI macOS app** (the product) and the **Python developer CLI** (the development and test harness):
 
-- `macos-app/` — **Kondo.app** (Swift 6.2 / SwiftUI, `KondoCore`, `FSEvents` watcher, in-process Accessibility upload detector, and on-device `LiquidAI/d1-2B-GGUF` via `llama-server`).
-- `src/downloads_manager/` & `macos/` — **Kondo CLI** (`kondo` / `dm` alias, Python 3.12 via `uv`, `LiquidAI/d1-2B-MLX-8bit` via `mlx-vlm`, `launchd` `WatchPaths` background agent, and `UploadPickerHelper.app`).
+- `macos-app/` — **Kondo.app** (Swift 6.2 / SwiftUI, `KondoCore`, `FSEvents` watcher, in-process Accessibility upload detector, and on-device `LiquidAI/d1-2B-GGUF` via `llama-server`). This is the supported end-user product.
+- `src/downloads_manager/` & `macos/` — **Developer CLI** (`kondo` / `dm` alias, Python 3.12 via `uv`, `LiquidAI/d1-2B-MLX-4bit` via `mlx-vlm`, `launchd` `WatchPaths` background agent, and `UploadPickerHelper.app`). Same decision logic, used for scripting, development, and the fast test suite. End users should install Kondo.app instead.
 
 ---
 
@@ -70,9 +78,9 @@ Use ↑ and ↓ to select, Return to open, Command–Return to reveal in Finder,
 
 ### First launch
 
-Kondo uses `LiquidAI/d1-2B-GGUF` (`d1-2B-Q4_K_M.gguf` + `mmproj-d1-2B-Q8_0.gguf`, downloaded on first launch into `~/Library/Application Support/Kondo/models/`) served locally by `llama-server`'s `/v1/systemone` endpoint.
+Kondo uses `LiquidAI/d1-2B-GGUF` (`d1-2B-Q4_K_M.gguf`, downloaded on first launch into `~/Library/Application Support/Kondo/models/`) served locally by `llama-server`'s `/v1/systemone` endpoint. The `mmproj-d1-2B-Q8_0.gguf` vision adapter (about 200 MB) is fetched automatically the first time Kondo needs to look at an image.
 
-Setup downloads about 1.3 GB once. You can start searching before it finishes. Keep Kondo running to organize files that arrive while setup is in progress. Kondo retries network failures automatically. To retry manually, go to **Settings → Downloads**.
+Setup downloads about 1.1 GB once. You can start searching before it finishes. Keep Kondo running to organize files that arrive while setup is in progress. Kondo retries network failures automatically. To retry manually, go to **Settings → Downloads**.
 
 To notarize `Kondo.dmg` for public distribution:
 
@@ -83,9 +91,9 @@ xcrun stapler staple macos-app/dist/Kondo.dmg
 
 ---
 
-## 2. Python CLI (`kondo` / `dm`)
+## 2. Developer CLI (`kondo` / `dm`)
 
-Powered by `LiquidAI/d1-2B-MLX-8bit` (`mlx-vlm`) on Apple Silicon. Both `kondo` and `dm` invoke the same CLI.
+This is the development harness for the native app, kept for scripting, CI, and the fast test suite. For day-to-day use, install Kondo.app above. Powered by `LiquidAI/d1-2B-MLX-4bit` (`mlx-vlm`) on Apple Silicon. Both `kondo` and `dm` invoke the same CLI.
 
 ### Quick Start
 
@@ -104,8 +112,10 @@ uv run kondo demo ./sample_downloads
 
 ```bash
 # Dry-run or apply multi-label Finder Tags without moving files
+# (scan classifies only files not yet reviewed; add --rescan to re-evaluate everything)
 uv run kondo scan ~/Downloads --mode tags
 uv run kondo scan ~/Downloads --mode tags --apply
+uv run kondo scan ~/Downloads --mode tags --rescan
 
 # Inspect Finder Tags on files or find matches for a label
 uv run kondo tags list ~/Downloads
@@ -134,7 +144,7 @@ uv run kondo picker status
 
 ### Background Mode (On-Demand via macOS `launchd`)
 
-Rather than keeping Python and 2.2 GB of MLX weights resident in RAM, `kondo agent` uses macOS `launchd` `WatchPaths` (0 MB idle RAM):
+A development pattern for headless machines and experiments. The Kondo.app product handles background watching itself. Rather than keeping Python and MLX weights resident in RAM, `kondo agent` uses macOS `launchd` `WatchPaths` (0 MB idle RAM):
 
 ```bash
 # Snapshot existing ~/Downloads files without moving anything
@@ -171,7 +181,7 @@ cd macos-app && swift test
 # Python CLI fast unit tests (mock decision engine)
 uv run pytest -m "not integration"
 
-# Python CLI end-to-end integration test with real LiquidAI/d1-2B-MLX-8bit weights
+# Python CLI end-to-end integration test with real LiquidAI/d1-2B-MLX-4bit weights
 uv run pytest -m integration -s
 ```
 

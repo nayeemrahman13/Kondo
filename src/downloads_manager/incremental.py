@@ -56,7 +56,11 @@ def _list_candidates(watch_dir: Path, config: ManagerConfig) -> list[Path]:
 
 
 def find_unseen_candidates(
-    watch_dir: Path, ledger: Ledger, config: ManagerConfig
+    watch_dir: Path,
+    ledger: Ledger,
+    config: ManagerConfig,
+    *,
+    include_dry_run: bool = False,
 ) -> list[Path]:
     """Return candidate files in watch_dir whose (inode, size, mtime_ns) is unseen."""
     unseen: list[Path] = []
@@ -66,7 +70,11 @@ def find_unseen_candidates(
         except OSError:
             continue
         if not ledger.is_file_seen(
-            path, inode=st.st_ino, size=st.st_size, mtime_ns=st.st_mtime_ns
+            path,
+            inode=st.st_ino,
+            size=st.st_size,
+            mtime_ns=st.st_mtime_ns,
+            include_dry_run=include_dry_run,
         ):
             unseen.append(path)
     return unseen
@@ -109,6 +117,7 @@ def _wait_until_ready(
     *,
     max_wait_seconds: float,
     poll_interval: float,
+    include_dry_run: bool = False,
 ) -> list[Path]:
     """Wait for active temp downloads, file stability, and grace period."""
     deadline = time.monotonic() + max(0.0, max_wait_seconds)
@@ -118,7 +127,9 @@ def _wait_until_ready(
     while True:
         now_mono = time.monotonic()
         now_wall = time.time()
-        unseen = find_unseen_candidates(watch_dir, ledger, config)
+        unseen = find_unseen_candidates(
+            watch_dir, ledger, config, include_dry_run=include_dry_run
+        )
         temp_active = has_active_temp_downloads(watch_dir)
 
         if not unseen and not temp_active:
@@ -178,7 +189,11 @@ def process_new_downloads(
     max_wait_seconds: float = 60.0,
     poll_interval: float = 0.25,
 ) -> dict[str, Any]:
-    """Process only unseen files added to watch_dir; exit fast without loading the model if none."""
+    """Process only unseen files added to watch_dir; exit fast without loading the model if none.
+
+    Dry-run passes record a `dry_run` fingerprint so repeat wakes skip
+    already-reviewed files; those rows never block a later apply pass.
+    """
     resolved_dir = watch_dir.expanduser().resolve()
     lock_path = resolved_dir / LOCK_FILE_NAME
 
@@ -210,7 +225,9 @@ def process_new_downloads(
 
         ledger.prune_missing_seen({str(p) for p in candidates})
 
-        initial_unseen = find_unseen_candidates(resolved_dir, ledger, config)
+        initial_unseen = find_unseen_candidates(
+            resolved_dir, ledger, config, include_dry_run=not apply
+        )
         if not initial_unseen and not has_active_temp_downloads(resolved_dir):
             return {
                 "status": "no_changes",
@@ -226,6 +243,7 @@ def process_new_downloads(
             config,
             max_wait_seconds=max_wait_seconds,
             poll_interval=poll_interval,
+            include_dry_run=not apply,
         )
         if not ready_files:
             return {
@@ -277,6 +295,19 @@ def process_new_downloads(
                         )
                     except OSError:
                         pass
+
+            if not apply and path.exists():
+                try:
+                    st = path.stat()
+                    ledger.record_seen(
+                        path,
+                        inode=st.st_ino,
+                        size=st.st_size,
+                        mtime_ns=st.st_mtime_ns,
+                        status="dry_run",
+                    )
+                except OSError:
+                    pass
 
         changed_count = moved_count + tagged_count
         if apply and notify and changed_count > 0:

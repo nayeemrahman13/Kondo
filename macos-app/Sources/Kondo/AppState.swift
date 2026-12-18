@@ -216,7 +216,7 @@ final class AppState {
         }
     }
 
-    static let setupSize = ByteCountFormatter.string(fromByteCount: ModelSpec.totalExpectedBytes, countStyle: .file)
+    static let setupSize = ByteCountFormatter.string(fromByteCount: ModelSpec.modelFile.expectedBytes, countStyle: .file)
 
     func installModel() {
         guard !isModelReady, !isDownloadingModel else { return }
