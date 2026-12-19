@@ -99,7 +99,7 @@ struct SettingsView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Organize recent files")
-                        Text("Check the 10 newest files and skip those with Finder tags.")
+                        Text("Tag the 10 newest files that don't have Finder tags yet.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -109,7 +109,9 @@ struct SettingsView: View {
                     Button(state.isTaggingRecent ? "Organizing…" : "Organize Now") {
                         state.tagRecentDownloads()
                     }
-                    .disabled(state.isTaggingRecent || !state.isModelReady || !state.hasDownloadsAccess)
+                    // Before the model is ready the pass still covers installers,
+                    // which the deterministic rule tags without any model.
+                    .disabled(state.isTaggingRecent || !state.hasDownloadsAccess)
                 }
                 feedback
             }
@@ -132,7 +134,7 @@ struct SettingsView: View {
             } header: {
                 Text("Upload helper")
             } footer: {
-                Text("For example, when a website asks for a résumé, Kondo can show just your résumés. Choose Clear to see all files again.")
+                Text("Kondo filters when the button names a file type, like “Upload résumé.” Generic buttons leave the list alone. Chat requests and files previously chosen on this site can appear as suggestions. Choose Clear to see all files again.")
                     .formFooterStyle()
             }
             if state.config.uploadFilteringEnabled && state.isAccessibilityTrusted {

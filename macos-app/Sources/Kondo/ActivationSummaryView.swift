@@ -97,9 +97,11 @@ struct ActivationSummaryView: View {
                 appeared = true
             }
         }
+        .task { await state.buildReadyNowPreviewIfNeeded() }
         .animation(.easeOut(duration: 0.2), value: state.isAccessibilityTrusted)
         .animation(.easeOut(duration: 0.2), value: state.isModelReady)
         .animation(.easeOut(duration: 0.2), value: state.isDownloadingModel)
+        .animation(.easeOut(duration: 0.2), value: state.initialOrganizePhase)
     }
 
     private var searchRow: some View {
@@ -133,13 +135,22 @@ struct ActivationSummaryView: View {
                       systemImage: "exclamationmark.triangle.fill")
                     .labelStyle(StatusLabelStyle(tint: .orange))
             } else if state.isModelReady {
-                Text(state.config.mode.subtitle)
+                initialOrganizeDetail
                     .transition(.opacity)
             } else if state.isDownloadingModel {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Getting ready to organize.")
                     SetupProgress(state: state)
                         .controlSize(.small)
+                    if state.initialOrganizePhase == .waiting,
+                       state.readyNowPreview?.isEmpty != false {
+                        // The preview itself proves the wait is productive; the promise
+                        // line only appears when there is nothing to show yet.
+                        Text("Your newest files get tagged automatically the second setup finishes.")
+                    }
+                    if let preview = state.readyNowPreview, !preview.isEmpty {
+                        ReadyNowPreviewView(preview: preview)
+                    }
                 }
                 .transition(.opacity)
             } else {
@@ -153,6 +164,37 @@ struct ActivationSummaryView: View {
                 }
                 .transition(.opacity)
             }
+        }
+    }
+
+    /// The first-run payoff: the automatic pass over the newest files, live.
+    @ViewBuilder private var initialOrganizeDetail: some View {
+        switch state.initialOrganizePhase {
+        case .running(let done, let total):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(state.config.mode.subtitle)
+                HStack(spacing: 8) {
+                    ProgressView(value: total > 0 ? Double(done) / Double(total) : 0)
+                        .frame(width: 130)
+                    Text("Tagging your newest files… \(done) of \(total)")
+                        .monospacedDigit()
+                }
+            }
+        case .finished(let count) where count > 0:
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Tagged your \(count) newest \(count == 1 ? "file" : "files").",
+                      systemImage: "checkmark.circle.fill")
+                    .labelStyle(StatusLabelStyle(tint: .green))
+                Button("Show in Finder") {
+                    NSWorkspace.shared.open(state.config.watchDirectoryURL)
+                }
+                .controlSize(.small)
+            }
+        case .finished:
+            // Everything was already tagged: close the promise without a dead checkmark.
+            Text("Nothing left to tag — the next file you download gets tagged automatically.")
+        default:
+            Text(state.config.mode.subtitle)
         }
     }
 

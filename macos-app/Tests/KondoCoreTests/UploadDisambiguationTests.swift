@@ -457,7 +457,7 @@ private func makeUploadFixtureDir() throws -> URL {
     #expect(UploadPrediction.singleContainingRoot(for: [dl1, desk1], roots: roots) == nil)
 }
 
-@Test func ashbyMultiFieldFormPreservesAllTaggedResumesAndUsesCategoryTagStrategy() async throws {
+@Test func ashbyMultiFieldFormRetrievesResumesWithoutFiltering() async throws {
     let dir = FileManager.default.temporaryDirectory
         .appendingPathComponent("kondo-ashby-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -495,7 +495,7 @@ private func makeUploadFixtureDir() throws -> URL {
     #expect(pred.matchedFiles.map(\.name).contains("Nayeem_Rahman_Product_Manager.pdf"))
     #expect(pred.matchedFiles.map(\.name).contains("Nayeem_Rahman_Aaru_Product_Manager_Artifacts.pdf"))
     #expect(pred.focusedMatches == nil)
-    #expect(pred.openPanelFilterStrategy(context: ctx, config: KondoConfig()) == .categoryTag("Resumes"))
+    #expect(pred.openPanelFilterStrategy(context: ctx, config: KondoConfig()) == nil)
 }
 
 @Test func openPanelFilterStrategyNarrowsOnlyForPositiveEvidenceOrStrictConstraints() {
@@ -503,32 +503,32 @@ private func makeUploadFixtureDir() throws -> URL {
     let tagged1 = MatchedFile(path: "/Downloads/Resume_A.pdf", name: "Resume_A.pdf", tags: ["Resumes"], modifiedTimestamp: 2, matchScore: 4.0)
     let tagged2 = MatchedFile(path: "/Downloads/Resume_B.pdf", name: "Resume_B.pdf", tags: ["Resumes"], modifiedTimestamp: 1, matchScore: 4.0)
     let untagged = MatchedFile(path: "/Desktop/Resume_C.pdf", name: "Resume_C.pdf", tags: [], modifiedTimestamp: 3, matchScore: 4.0)
-    let winner = MatchedFile(path: "/Downloads/Aaru_PM.pdf", name: "Aaru_PM.pdf", tags: ["Resumes"], modifiedTimestamp: 1, matchScore: 10.0)
 
-    // 1. Clear company/context winner -> focusedFiles([winner])
-    let aaruPred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], confidence: 0.9, source: "rule", matchedFiles: [winner, tagged1])
-    #expect(aaruPred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Upload Resume"), config: config) == .focusedFiles([winner]))
+    // Ranking cannot narrow a category request.
+    let winner = MatchedFile(path: "/Downloads/Aaru_PM.pdf", name: "Aaru_PM.pdf", tags: ["Resumes"], modifiedTimestamp: 1, matchScore: 10.0)
+    let aaruPred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], confidence: 0.9, source: "rule", matchedFiles: [winner, tagged1], evidenceOrigin: .button)
+    #expect(aaruPred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Upload Resume"), config: config) == .categoryTag("Resumes"))
 
     // 2. Normal "Upload Resume" with no single winner (even with 1 extra untagged file alongside tagged resumes) -> categoryTag("Resumes")
-    let normalResumePred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], documentTypes: [.resume], confidence: 0.95, source: "rule", matchedFiles: [tagged1, tagged2, untagged])
+    let normalResumePred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], documentTypes: [.resume], confidence: 0.95, source: "rule", matchedFiles: [tagged1, tagged2, untagged], evidenceOrigin: .button)
     #expect(normalResumePred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Upload Resume"), config: config) == .categoryTag("Resumes"))
 
-    // 3. Strict sensitive KYC requirement (Proof of Identity) -> focusedFiles
+    // A generic button cannot authorize filtering to identity documents.
     let passport = MatchedFile(path: "/Downloads/Passport.pdf", name: "Passport.pdf", tags: ["Finance & Legal"], modifiedTimestamp: 1, matchScore: 6.0)
     let license = MatchedFile(path: "/Downloads/License.jpg", name: "License.jpg", tags: ["Finance & Legal"], modifiedTimestamp: 1, matchScore: 6.0)
     let kycPred = UploadPrediction(categoryIds: ["finance_tax"], tags: ["Finance & Legal"], displayLabel: "Proof of Identity", documentTypes: [.passport, .driversLicense], confidence: 0.95, source: "requirement", matchedFiles: [passport, license])
-    #expect(kycPred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Choose File"), config: config) == .focusedFiles([passport, license]))
+    #expect(kycPred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Choose File"), config: config) == nil)
 
-    // 4. d1-2B Proof of payment -> focusedFiles
+    // A model payment prediction alone cannot authorize filtering.
     let receipt = MatchedFile(path: "/Downloads/Receipt.pdf", name: "Receipt.pdf", tags: ["Receipts & Bills"], modifiedTimestamp: 1, matchScore: 8.0)
     let paymentPred = UploadPrediction(categoryIds: ["receipts"], tags: ["Receipts & Bills"], displayLabel: "Proof of payment", confidence: 0.94, source: "d1-2B", matchedFiles: [receipt])
-    #expect(paymentPred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Upload"), config: config) == .focusedFiles([receipt]))
+    #expect(paymentPred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Upload"), config: config) == nil)
 
     // 5. Explicit extension constraint -> focusedFiles
     #expect(normalResumePred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Upload Resume", allowedExtensions: ["pdf"]), config: config) == .focusedFiles([tagged1, tagged2, untagged]))
 
     // 6. Untagged-only matches (e.g. before user tags files) -> focusedFiles so tag:Resumes isn't empty
-    let untaggedPred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], confidence: 0.9, source: "rule", matchedFiles: [untagged])
+    let untaggedPred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], confidence: 0.9, source: "rule", matchedFiles: [untagged], evidenceOrigin: .button)
     #expect(untaggedPred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Upload Resume"), config: config) == .focusedFiles([untagged]))
 }
 

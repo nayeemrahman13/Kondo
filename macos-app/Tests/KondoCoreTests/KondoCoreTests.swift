@@ -556,3 +556,43 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
         #expect(URL(fileURLWithPath: plan.destinationPath).lastPathComponent == (allowed ? "Cat.jpg" : file.lastPathComponent))
     }
 }
+
+@Test func readyNowPreviewCountsZeroModelFindings() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    try Data("dmg".utf8).write(to: dir.appendingPathComponent("Chrome.dmg"))
+    try Data("resume".utf8).write(to: dir.appendingPathComponent("my-resume.pdf"))
+    // Duplicate hashing only counts files at or above the 64-byte minimum bound.
+    let duplicateBytes = Data(String(repeating: "quarterly report ", count: 8).utf8)
+    try duplicateBytes.write(to: dir.appendingPathComponent("report-v1.pdf"))
+    try duplicateBytes.write(to: dir.appendingPathComponent("report-v2.pdf"))
+    try Data("jpg".utf8).write(to: dir.appendingPathComponent("IMG_4821.jpg"))
+
+    let catalog = FileCatalog(root: dir)
+    let preview = await ReadyNowPreview.build(files: await catalog.snapshot())
+
+    #expect(preview.installers == 1)
+    #expect(preview.duplicates == 1)
+    #expect(preview.recognizedDocuments == 1)
+    #expect(preview.genericNames == 1)
+    #expect(preview.recognizedExamples.count == 1)
+    #expect(preview.recognizedExamples.first?.text.hasPrefix("my-resume.pdf →") == true)
+}
+
+@Test func installerPlanNeverConsultsTheEngine() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let dmg = dir.appendingPathComponent("Chrome.dmg")
+    try Data("dmg".utf8).write(to: dmg)
+
+    // An empty response would produce a zero-confidence plan if the engine were
+    // consulted, so passing the assertions proves the installer rule ran alone.
+    let engine = MockDecisionEngine { _, _, _ in SystemOneResponse(answers: [:]) }
+    let organizer = FileOrganizer(config: KondoConfig(), catalog: FileCatalog(root: dir))
+    let plan = try await organizer.plan(for: dmg, in: dir, engine: engine)
+
+    #expect(plan.source == "rule")
+    #expect(plan.confidence == 0.99)
+    #expect(plan.tags == ["Installers"])
+}

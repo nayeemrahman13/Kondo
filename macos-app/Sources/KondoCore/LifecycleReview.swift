@@ -18,6 +18,25 @@ public struct LifecycleProposal: Identifiable, Sendable {
     public let replacementURL: URL?
     let revision: DocumentRevision
     let replacementRevision: DocumentRevision?
+
+    /// Failable because identity revisions come from the live file system; a moved or
+    /// missing file cannot produce a proposal.
+    public init?(
+        url: URL,
+        reason: LifecycleReason,
+        confidence: Double,
+        usefulness: Double,
+        replacementURL: URL? = nil
+    ) {
+        guard let revision = DocumentRevision(url) else { return nil }
+        self.url = url
+        self.reason = reason
+        self.confidence = confidence
+        self.usefulness = usefulness
+        self.replacementURL = replacementURL
+        self.revision = revision
+        self.replacementRevision = replacementURL.flatMap { DocumentRevision($0) }
+    }
 }
 
 public enum LifecycleReview {
@@ -63,6 +82,72 @@ public enum LifecycleReview {
             !excluding.contains($0.id) && now.timeIntervalSince($0.modified) >= 86400
                 && !$0.url.pathComponents.contains(".Kondo Archive")
         }.sorted { $0.modified < $1.modified }.prefix(batchLimit))
+    }
+
+    /// Number of files whose bytes exactly duplicate another file in the working set.
+    /// Pure size-bucketed SHA-256 with no model, so it can run before setup finishes.
+    /// Applies the same hash size bounds as `propose`; unlike it, this counts across
+    /// all files and extension groups, which is correct for a count, not a proposal.
+    @concurrent
+    public static func exactDuplicateCount(files: [CatalogFile]) async -> Int {
+        var bySize: [Int64: [CatalogFile]] = [:]
+        for file in files where !file.url.pathComponents.contains(".Kondo Archive") {
+            let attrs = (try? FileManager.default.attributesOfItem(atPath: file.url.path)) ?? [:]
+            let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            if size >= minDuplicateHashBytes && size <= maxDuplicateHashBytes {
+                bySize[size, default: []].append(file)
+            }
+        }
+        var hashes: [String: Data] = [:]
+        var duplicates = 0
+        for group in bySize.values where group.count >= 2 {
+            var seen = Set<Data>()
+            for file in group {
+                guard let digest = sha256Digest(for: file.url, id: file.id, cache: &hashes) else { continue }
+                if !seen.insert(digest).inserted { duplicates += 1 }
+            }
+        }
+        return duplicates
+    }
+
+    /// One exact byte-duplicate family: the file Kondo suggests keeping plus its
+    /// byte-identical copies. Identical bytes are a proof, not a prediction.
+    public struct DuplicateGroup: Identifiable, Sendable {
+        public let keeper: CatalogFile
+        public let duplicates: [CatalogFile]
+        public var id: String { keeper.id }
+    }
+
+    /// Exact duplicate families across the working set, newest keeper first. Pure
+    /// size-bucketed SHA-256 with no model, so it can run before setup finishes and
+    /// make the first-run duplicate count actionable immediately.
+    @concurrent
+    public static func exactDuplicateGroups(files: [CatalogFile]) async -> [DuplicateGroup] {
+        var bySize: [Int64: [CatalogFile]] = [:]
+        for file in files where !file.url.pathComponents.contains(".Kondo Archive") {
+            let attrs = (try? FileManager.default.attributesOfItem(atPath: file.url.path)) ?? [:]
+            let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            if size >= minDuplicateHashBytes && size <= maxDuplicateHashBytes {
+                bySize[size, default: []].append(file)
+            }
+        }
+        var hashes: [String: Data] = [:]
+        var families: [[CatalogFile]] = []
+        for group in bySize.values where group.count >= 2 {
+            var byDigest: [Data: [CatalogFile]] = [:]
+            for file in group {
+                guard let digest = sha256Digest(for: file.url, id: file.id, cache: &hashes) else { continue }
+                byDigest[digest, default: []].append(file)
+            }
+            for members in byDigest.values where members.count >= 2 {
+                families.append(members.sorted { isPreferredKeeper($0, over: $1) })
+            }
+        }
+        return families
+            .map { members in
+                DuplicateGroup(keeper: members[0], duplicates: Array(members.dropFirst()))
+            }
+            .sorted { $0.keeper.modified > $1.keeper.modified }
     }
 
     public static func propose(files: [CatalogFile], config: KondoConfig, engine: any DecisionEngine,
@@ -165,9 +250,10 @@ public enum LifecycleReview {
             let newer = (reason == .superseded || reason == .duplicate) ? replacement?.file : nil
             if let newer { keptURLs.insert(newer.url) }
             proposedURLs.insert(file.url)
-            proposals.append(LifecycleProposal(url: file.url, reason: reason, confidence: confidence,
-                usefulness: usefulness, replacementURL: newer?.url, revision: file.revision,
-                replacementRevision: newer?.revision))
+            if let proposal = LifecycleProposal(url: file.url, reason: reason, confidence: confidence,
+                usefulness: usefulness, replacementURL: newer?.url) {
+                proposals.append(proposal)
+            }
         }
         return proposals
     }

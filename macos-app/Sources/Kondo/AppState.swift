@@ -12,6 +12,14 @@ struct ActionItem: Identifiable, Equatable {
     var id: String { "\(file.id):\(action.rawValue)" }
 }
 
+/// Progress of the one-time automatic pass that tags the newest untagged files,
+/// so the first run ends with a result in Finder instead of a status screen.
+enum InitialOrganizePhase: Equatable {
+    case waiting
+    case running(done: Int, total: Int)
+    case finished(count: Int)
+}
+
 @Observable
 final class AppState {
     private nonisolated static let logger = Logger(subsystem: "com.kondo.app", category: "AppState")
@@ -25,6 +33,12 @@ final class AppState {
     var downloadProgress: ModelDownloadProgress?
     var downloadError: String?
     var isTaggingRecent: Bool = false
+    /// First-run result for the activation summary. `nil` means the one-time
+    /// automatic pass doesn't apply (already ran, or onboarding isn't finished).
+    private(set) var initialOrganizePhase: InitialOrganizePhase?
+    /// Zero-model findings (installers, duplicates, named documents) built once
+    /// during first-run setup so the model download wait demonstrates real value.
+    private(set) var readyNowPreview: ReadyNowPreview?
     var statusMessage: String = "Ready"
     var lastPredictionSummary: String = "Ready for your next upload"
     var recentOperations: [OperationRecord] = []
@@ -51,6 +65,13 @@ final class AppState {
     var lifecycleStatus = ""
     private var lifecycleReviewed = Set<String>()
     private var lifecycleGeneration = UUID()
+    /// Deterministic exact-duplicate families, no model involved. Kept separate from
+    /// `lifecycleProposals` so the Cleanup pane can show them before setup finishes.
+    var duplicateGroups: [LifecycleReview.DuplicateGroup] = []
+    var duplicateSelection = Set<String>()
+    var duplicateStatus = ""
+    private var catchUpTask: Task<Void, Never>?
+    private var warmUpTask: Task<Void, Never>?
     var isArchiving = false
     var unavailableCapturePaths: [String] = []
     var actionItems: [ActionItem] = []
@@ -60,6 +81,13 @@ final class AppState {
 
     static func count(_ n: Int, _ noun: String) -> String {
         "\(n) \(noun)\(n == 1 ? "" : "s")"
+    }
+
+    /// Files flagged as still requiring action (unpaid bills, unsigned contracts, open
+    /// deadlines). Drives the menu-bar badge so the most time-sensitive computed fact
+    /// is glanceable instead of buried in a settings pane.
+    var needsActionCount: Int {
+        actionItems.filter { $0.action == .needsAction }.count
     }
 
     func undoArchiveBatch(source: String) {
@@ -98,6 +126,9 @@ final class AppState {
             await refreshOperations()
             await refreshActionItems()
             scheduleBackgroundIndexing()
+            prewarmEngine()
+            prefetchVisionAdapter()
+            scheduleCatchUpTagging()
         }
 
         if uploadMonitor == nil {
@@ -112,6 +143,13 @@ final class AppState {
                 } else {
                     self?.lastPredictionSummary = "Ready for your next upload"
                 }
+            }
+            monitor.recentUploadsProvider = { [weak self] domain in
+                guard let self, let ledger = self.ledger else { return [] }
+                return (try? await ledger.recentUploadPaths(domain: domain, limit: 5)) ?? []
+            }
+            monitor.onUploadConfirmed = { [weak self] name, domain in
+                Task { await self?.recordConfirmedUpload(fileName: name, domain: domain) }
             }
             uploadMonitor = monitor
             monitor.start()
@@ -134,6 +172,10 @@ final class AppState {
         statusPollTask = nil
         installRetryTask?.cancel()
         installRetryTask = nil
+        catchUpTask?.cancel()
+        catchUpTask = nil
+        warmUpTask?.cancel()
+        warmUpTask = nil
         watcher?.stop()
         watcher = nil
         uploadMonitor?.stop()
@@ -159,6 +201,7 @@ final class AppState {
         config.onboardingCompleted = true
         saveConfig()
         startServices()
+        startInitialOrganizeIfPending()
     }
 
     /// The upload helper is switched on but macOS hasn't granted Accessibility, so it can't see upload dialogs.
@@ -182,7 +225,11 @@ final class AppState {
         let trusted = AccessibilityTools.isTrusted()
         if trusted != isAccessibilityTrusted { isAccessibilityTrusted = trusted }
         let access = Self.checkDownloadsAccess(url: config.watchDirectoryURL)
-        if access != hasDownloadsAccess { hasDownloadsAccess = access }
+        if access != hasDownloadsAccess {
+            hasDownloadsAccess = access
+            // A user who granted folder access late still gets the first-run pass.
+            if access { startInitialOrganizeIfPending() }
+        }
     }
 
     /// Polls permissions for as long as the calling task lives, e.g. while onboarding is on screen,
@@ -241,6 +288,8 @@ final class AppState {
                 self.statusMessage = "Ready to organize downloads"
                 self.recheckDeferredFiles()
                 self.scheduleBackgroundIndexing()
+                self.startInitialOrganizeIfPending()
+                self.prefetchVisionAdapter()
             } catch {
                 Self.logger.error("Model download failed: \(Self.technicalDescription(of: error))")
                 self.isDownloadingModel = false
@@ -324,8 +373,46 @@ final class AppState {
         }
     }
 
-    func tagRecentDownloads(limit: Int = 10) {
-        guard !isTaggingRecent else { return }
+    /// One-time automatic pass over the newest untagged files so the first run ends
+    /// with a result in Finder. Only ever applies Finder tags (tags mode) — a mode that
+    /// moves files keeps requiring the explicit Organize Now button.
+    private func startInitialOrganizeIfPending() {
+        guard config.onboardingCompleted,
+              !UserDefaults.standard.bool(forKey: "didInitialOrganize"),
+              hasDownloadsAccess,
+              config.mode == .tags else { return }
+        guard isModelReady else {
+            // The summary promises the pass; the model-ready hook delivers it.
+            initialOrganizePhase = .waiting
+            return
+        }
+        tagRecentDownloads(asInitialOrganize: true)
+    }
+
+    /// Builds the zero-model preview once, during the download window, so first-run
+    /// surfaces can show what the deterministic tier already sees. Re-checks after
+    /// each await so overlapping invocations never build twice.
+    func buildReadyNowPreviewIfNeeded() async {
+        guard readyNowPreview == nil, !isModelReady else { return }
+        let files = await catalog.snapshot()
+        guard readyNowPreview == nil else { return }
+        readyNowPreview = await ReadyNowPreview.build(files: files)
+    }
+
+    func tagRecentDownloads(limit: Int = 10, asInitialOrganize: Bool = false) {
+        guard !isTaggingRecent else {
+            // A manual pass is mid-flight; the pending initial pass retries when it ends.
+            if asInitialOrganize {
+                if case .finished = initialOrganizePhase {} else { initialOrganizePhase = .waiting }
+            }
+            return
+        }
+        // Consumed only once the pass has actually started, so a collision with a
+        // manual pass can never burn the one-time run.
+        if asInitialOrganize {
+            UserDefaults.standard.set(true, forKey: "didInitialOrganize")
+            initialOrganizePhase = .running(done: 0, total: 0)
+        }
         isTaggingRecent = true
         statusMessage = "Organizing recent downloads…"
         let watchURL = config.watchDirectoryURL
@@ -334,7 +421,11 @@ final class AppState {
         let ledgerRef = ledger
 
         Task {
-            defer { isTaggingRecent = false }
+            defer {
+                isTaggingRecent = false
+                if initialOrganizePhase == .waiting { startInitialOrganizeIfPending() }
+                if case .finished = initialOrganizePhase { scheduleCatchUpTagging() }
+            }
             let fm = FileManager.default
             guard let entries = try? fm.contentsOfDirectory(
                 at: watchURL,
@@ -342,10 +433,11 @@ final class AppState {
                 options: [.skipsHiddenFiles]
             ) else {
                 statusMessage = "Could not read \(watchURL.path)"
+                if asInitialOrganize { initialOrganizePhase = .finished(count: 0) }
                 return
             }
 
-            let files = entries
+            var files = entries
                 .filter { url in
                     let ext = url.pathExtension.lowercased()
                     guard !FileExtensionSets.temporary.contains(ext) else { return false }
@@ -356,26 +448,42 @@ final class AppState {
                     let d2 = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
                     return d1 > d2
                 }
-                .prefix(limit)
+                .filter { FinderTags.readTagNames(at: $0).isEmpty }
+
+            // The deterministic installer rule never consults the model, so before the
+            // model is ready the manual pass covers installers only.
+            if !isModelReady {
+                files = files.filter { FileExtensionSets.installers.contains($0.pathExtension.lowercased()) }
+                if files.isEmpty {
+                    statusMessage = "No installers to organize yet. Other files follow once setup finishes."
+                    if asInitialOrganize { initialOrganizePhase = .finished(count: 0) }
+                    return
+                }
+            }
+            files = Array(files.prefix(limit))
 
             let organizer = FileOrganizer(config: currentConfig, catalog: catalog)
             var processedCount = 0
             for fileURL in files {
-                if !FinderTags.readTagNames(at: fileURL).isEmpty {
-                    continue
-                }
                 do {
                     let plan = try await organizer.plan(for: fileURL, in: watchURL, engine: engineRef)
                     _ = try await organizer.apply(plan: plan, ledger: ledgerRef)
                     processedCount += 1
+                    if asInitialOrganize {
+                        initialOrganizePhase = .running(done: processedCount, total: files.count)
+                    }
                 } catch {
                     statusMessage = "Stopped: \(error.localizedDescription)"
+                    if asInitialOrganize { initialOrganizePhase = .finished(count: processedCount) }
                     await refreshOperations()
                     return
                 }
             }
             await refreshOperations()
             await refreshActionItems()
+            if asInitialOrganize {
+                initialOrganizePhase = .finished(count: processedCount)
+            }
             if processedCount > 0 {
                 statusMessage = "Organized \(processedCount) recent \(processedCount == 1 ? "file" : "files")"
             } else if statusMessage == "Organizing recent downloads…" {
@@ -480,6 +588,170 @@ final class AppState {
         Task { await refreshActionItems() }
     }
 
+    // MARK: - Exact Duplicates
+
+    /// Rebuilds the deterministic duplicate list. Pure SHA-256, so it also works before
+    /// the model is downloaded, making the first-run duplicate count actionable.
+    func refreshDuplicateGroups() async {
+        let files = await catalog.snapshot()
+        duplicateGroups = await LifecycleReview.exactDuplicateGroups(files: files)
+        let liveIDs = Set(duplicateGroups.flatMap { $0.duplicates.map(\.id) })
+        duplicateSelection.formIntersection(liveIDs)
+    }
+
+    func archiveSelectedDuplicates() {
+        guard !isArchiving, let ledger else { return }
+        let selected = duplicateGroups.flatMap(\.duplicates).filter { duplicateSelection.contains($0.id) }
+        guard !selected.isEmpty else { return }
+        isArchiving = true
+        Task {
+            defer { isArchiving = false }
+            let batchID = UUID()
+            var completed = 0
+            var failures = 0
+            for duplicate in selected {
+                // Identical bytes are a proof, so confidence is 1.0; the keeper is an
+                // equal copy, not a newer revision, so no replacement URL is claimed.
+                guard let proposal = LifecycleProposal(
+                    url: duplicate.url,
+                    reason: .duplicate,
+                    confidence: 1.0,
+                    usefulness: 0
+                ) else {
+                    failures += 1
+                    continue
+                }
+                do {
+                    let op = try await ledger.archive(proposal, batchID: batchID)
+                    completed += 1
+                    duplicateSelection.remove(duplicate.id)
+                    await catalog.update(paths: [op.sourcePath, op.destPath], rescan: false)
+                } catch {
+                    failures += 1
+                }
+            }
+            duplicateStatus = "Archived \(Self.count(completed, "duplicate")). \(failures) skipped or failed. Undo in Activity."
+            await refreshOperations()
+            await refreshDuplicateGroups()
+        }
+    }
+
+    // MARK: - Upload Memory
+
+    private func recordConfirmedUpload(fileName: String, domain: String) async {
+        guard let ledger else { return }
+        // Panel rows can append extra columns after a tab; the file name comes first.
+        let name = fileName.components(separatedBy: "\t").first ?? fileName
+        let files = await catalog.snapshot()
+        let matches = files.filter { $0.name == name }
+        guard matches.count == 1, let file = matches.first else { return }
+        try? await ledger.recordUpload(path: file.id, domain: domain)
+        Self.logger.info("Remembered confirmed upload for \(domain, privacy: .private(mask: .hash))")
+    }
+
+    // MARK: - Warm-Up & Prefetch
+
+    /// Warms llama-server shortly after launch so the first interactive model use of the
+    /// session doesn't pay the server start while the user waits.
+    private func prewarmEngine() {
+        guard isModelReady else { return }
+        warmUpTask?.cancel()
+        warmUpTask = Task(priority: .background) { [engine] in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            await engine.warmUp()
+        }
+    }
+
+    private func warmEngineIfReady() {
+        guard isModelReady else { return }
+        Task(priority: .background) { [engine] in await engine.warmUp() }
+    }
+
+    /// Fetches the deferred vision adapter once the main model is ready, so the first
+    /// image-bearing request restarts the server for a few seconds instead of
+    /// downloading 203 MB mid-interaction. Failure is fine: first use retries.
+    private func prefetchVisionAdapter() {
+        guard isModelReady, !modelManager.isVisionReady() else { return }
+        Task(priority: .background) { [modelManager] in
+            do {
+                try await modelManager.downloadVisionModel()
+                Self.logger.info("Vision adapter prefetched")
+            } catch {
+                Self.logger.warning("Vision adapter prefetch failed; it will download on first use instead")
+            }
+        }
+    }
+
+    /// Tags files that arrived while Kondo wasn't running, so a quit or reboot gap never
+    /// leaves new downloads permanently untagged. The first observed launch records the
+    /// baseline and catches nothing, deliberately: it must not organize an existing
+    /// user's history in one sweep. Skipped while the first-run pass is still pending.
+    private func scheduleCatchUpTagging() {
+        // The first-run pass must be fully done (or long past) before a sweep runs.
+        let initialPassSettled: Bool
+        switch initialOrganizePhase {
+        case nil, .finished: initialPassSettled = true
+        default: initialPassSettled = false
+        }
+        guard config.onboardingCompleted,
+              UserDefaults.standard.bool(forKey: "didInitialOrganize"),
+              initialPassSettled,
+              isModelReady,
+              hasDownloadsAccess,
+              config.mode == .tags,
+              catchUpTask == nil else { return }
+        let lastRun = UserDefaults.standard.double(forKey: "lastCatchUpDate")
+        guard lastRun > 0 else {
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastCatchUpDate")
+            return
+        }
+        let since = Date(timeIntervalSince1970: lastRun)
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastCatchUpDate")
+        let watchURL = config.watchDirectoryURL
+        let currentConfig = config
+        let engineRef = engine
+        let ledgerRef = ledger
+        catchUpTask = Task(priority: .background) { [weak self, catalog] in
+            defer { Task { @MainActor [weak self] in self?.catchUpTask = nil } }
+            let fm = FileManager.default
+            guard let entries = try? fm.contentsOfDirectory(
+                at: watchURL,
+                includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else { return }
+            func modifiedDate(_ url: URL) -> Date {
+                (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            }
+            let pending = entries
+                .filter { url in
+                    let ext = url.pathExtension.lowercased()
+                    guard !FileExtensionSets.temporary.contains(ext),
+                          (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                          modifiedDate(url) > since,
+                          FinderTags.readTagNames(at: url).isEmpty else { return false }
+                    return true
+                }
+                .sorted { modifiedDate($0) > modifiedDate($1) }
+                .prefix(100)
+            guard !pending.isEmpty else { return }
+            Self.logger.info("Catch-up pass over \(pending.count) files that arrived while Kondo was off")
+            let organizer = FileOrganizer(config: currentConfig, catalog: catalog)
+            for fileURL in pending {
+                if Task.isCancelled { return }
+                if let ledgerRef, (try? await ledgerRef.isFileSeen(url: fileURL)) == true { continue }
+                do {
+                    let plan = try await organizer.plan(for: fileURL, in: watchURL, engine: engineRef)
+                    _ = try await organizer.apply(plan: plan, ledger: ledgerRef)
+                } catch {
+                    Self.logger.error("Catch-up skipped \(fileURL.lastPathComponent): \(Self.technicalDescription(of: error))")
+                }
+                do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+            }
+            await self?.refreshOperations()
+            await self?.refreshActionItems()
+        }
+    }
+
     // MARK: - Private Helpers
 
     func reviewLifecycle() {
@@ -580,8 +852,13 @@ final class AppState {
             catalog: catalog
         ) { [weak self, catalog] fileURL in
             await catalog.update(paths: [fileURL.path], rescan: false)
-            guard !Task.isCancelled, await self?.readyToProcess(fileURL) == true else { return }
+            // A fresh download predicts an upload minutes later; keep the engine warm so
+            // the picker never cold-starts, even when this file never consults the model.
+            await self?.warmEngineIfReady()
+            guard !Task.isCancelled else { return }
             guard fileURL.deletingLastPathComponent().resolvingSymlinksInPath() == watchURL.resolvingSymlinksInPath() else {
+                // Capture-root indexing needs the model, so it stays deferred until ready.
+                guard await self?.readyToProcess(fileURL, allowingRuleTier: false) == true else { return }
                 guard let file = await catalog.snapshot().first(where: {
                     $0.url.resolvingSymlinksInPath() == fileURL.resolvingSymlinksInPath()
                 }) else { return }
@@ -589,6 +866,7 @@ final class AppState {
                 catch { Self.logger.error("Capture indexing failed: \(Self.technicalDescription(of: error))") }
                 return
             }
+            guard await self?.readyToProcess(fileURL) == true else { return }
             if let ledgerRef, (try? await ledgerRef.isFileSeen(url: fileURL)) == true {
                 return
             }
@@ -622,12 +900,16 @@ final class AppState {
         }
     }
 
-    private func readyToProcess(_ file: URL) -> Bool {
-        guard isModelReady else {
-            deferredFiles.insert(file)
-            return false
+    private func readyToProcess(_ file: URL, allowingRuleTier: Bool = true) -> Bool {
+        // The deterministic installer rule plans without the model, so installers
+        // arriving during setup are tagged immediately instead of deferred. Paths
+        // that need the model regardless (capture indexing) pass allowingRuleTier: false.
+        if isModelReady
+            || (allowingRuleTier && FileExtensionSets.installers.contains(file.pathExtension.lowercased())) {
+            return true
         }
-        return true
+        deferredFiles.insert(file)
+        return false
     }
 
     private func recheckDeferredFiles() {

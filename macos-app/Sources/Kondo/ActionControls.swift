@@ -77,6 +77,16 @@ struct ActionControls: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            if let paid = paymentState(for: item.file.profile) {
+                let label = paid ? "Paid" : "Payment unclear"
+                let pillColor: Color = paid ? .green : .orange
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(pillColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(pillColor.opacity(0.14), in: Capsule(style: .continuous))
+            }
             Button("Reveal") {
                 NSWorkspace.shared.activateFileViewerSelecting([item.file.url])
             }
@@ -92,5 +102,14 @@ struct ActionControls: View {
             .controlSize(.small)
         }
         .padding(.vertical, 2)
+    }
+
+    /// Paid vs. payment-unclear for receipts: the distinction that decides whether this
+    /// row means "expense it" or "pay it".
+    private func paymentState(for profile: DocumentProfile?) -> Bool? {
+        guard let profile,
+              let probability = profile.paymentProbability,
+              profile.type == .receipt || profile.category == "receipts" else { return nil }
+        return probability >= 0.7
     }
 }

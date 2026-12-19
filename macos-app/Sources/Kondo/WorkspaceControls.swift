@@ -82,6 +82,11 @@ struct WorkspaceControls: View {
 struct LifecycleControls: View {
     @Bindable var state: AppState
     @State private var confirmingArchive = false
+    @State private var confirmingDuplicateArchive = false
+
+    private var allDuplicateIDs: Set<String> {
+        Set(state.duplicateGroups.flatMap { $0.duplicates.map(\.id) })
+    }
 
     var body: some View {
         Form {
@@ -109,6 +114,40 @@ struct LifecycleControls: View {
                 }
             } header: {
                 Text("Review, never auto-delete")
+            }
+            if !state.duplicateGroups.isEmpty {
+                let allSelected = allDuplicateIDs.isSubset(of: state.duplicateSelection)
+                Section {
+                    ForEach(state.duplicateGroups) { group in
+                        duplicateRow(group)
+                    }
+                    Button("Archive Selected Duplicates (\(state.duplicateSelection.count))…") {
+                        confirmingDuplicateArchive = true
+                    }
+                    .disabled(state.duplicateSelection.isEmpty || state.isArchiving)
+                    Text("Every file listed below is byte-identical to the file Kondo suggests keeping. Archiving moves the copy into .Kondo Archive beside the original. No files are deleted. Undo in Activity.")
+                        .font(.callout).foregroundStyle(.secondary)
+                } header: {
+                    HStack {
+                        Text("Exact Duplicates (\(state.duplicateGroups.count))")
+                        Spacer()
+                        Button(allSelected ? "Deselect All" : "Select All") {
+                            if allSelected {
+                                state.duplicateSelection.subtract(allDuplicateIDs)
+                            } else {
+                                state.duplicateSelection.formUnion(allDuplicateIDs)
+                            }
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                    }
+                } footer: {
+                    Text("Verified by checksum on this Mac. No model involved, so it works before setup finishes.")
+                }
+                .disabled(state.isArchiving)
+                if !state.duplicateStatus.isEmpty {
+                    Text(state.duplicateStatus).foregroundStyle(.secondary)
+                }
             }
             if state.lifecycleProposals.isEmpty {
                 Section("Archive suggestions") {
@@ -157,11 +196,70 @@ struct LifecycleControls: View {
         } message: {
             Text("Files will move out of your active working set. You can restore their original locations from Activity.")
         }
+        .confirmationDialog(
+            "Archive \(AppState.count(state.duplicateSelection.count, "duplicate"))?",
+            isPresented: $confirmingDuplicateArchive
+        ) {
+            Button("Archive Duplicate Files") { state.archiveSelectedDuplicates() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Each copy is byte-identical to its keeper. Nothing is deleted, and every move can be undone in Activity.")
+        }
+        .task { await state.refreshDuplicateGroups() }
     }
 
     private static let reasonOrder: [LifecycleReason] = [
         .duplicate, .expired, .superseded, .ephemeralScreenshot, .oneTime,
     ]
+
+    private func duplicateRow(_ group: LifecycleReview.DuplicateGroup) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.seal")
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("Kondo suggests keeping this file")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Keep \(group.keeper.name)")
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(group.keeper.id)
+                    Text("\(group.keeper.url.deletingLastPathComponent().lastPathComponent) · \(group.keeper.modified.formatted(date: .abbreviated, time: .omitted))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(group.duplicates) { duplicate in
+                Toggle(isOn: Binding(
+                    get: { state.duplicateSelection.contains(duplicate.id) },
+                    set: {
+                        if $0 { state.duplicateSelection.insert(duplicate.id) }
+                        else { state.duplicateSelection.remove(duplicate.id) }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(duplicate.name).lineLimit(1).truncationMode(.middle).help(duplicate.id)
+                        Text("Identical bytes · \(duplicate.url.deletingLastPathComponent().lastPathComponent)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.checkbox)
+                HStack {
+                    Button("Reveal Copy") {
+                        NSWorkspace.shared.activateFileViewerSelecting([duplicate.url])
+                    }
+                    Button("Keep This One Instead") {
+                        state.duplicateSelection.remove(duplicate.id)
+                    }
+                    Button("Reveal Keeper") {
+                        NSWorkspace.shared.activateFileViewerSelecting([group.keeper.url])
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            }
+        }
+        .padding(.vertical, 2)
+    }
 
     private static func reasonTitle(_ reason: LifecycleReason) -> String {
         switch reason {

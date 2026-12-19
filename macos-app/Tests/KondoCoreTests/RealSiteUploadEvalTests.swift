@@ -108,7 +108,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             pageURL: "https://opr.travel.state.gov/upload-photo"
         ),
         expectedCategories: ["photos"],
-        expectedOutcome: .focusedTop("Passport_Style_Headshot.png"),
+        expectedOutcome: .categoryTag("Photos"),
         mustInclude: ["Passport_Style_Headshot.png"],
         mustExclude: ["Passport_Scan.pdf"]
     ),
@@ -123,7 +123,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             pageURL: "https://opr.travel.state.gov/upload-photo"
         ),
         expectedCategories: ["photos"],
-        expectedOutcome: .categoryTag("Photos"),
+        expectedOutcome: .abstain,
         mustInclude: ["Headshot_2026.jpg"],
         mustExclude: ["Passport_Scan.pdf"]
     ),
@@ -138,7 +138,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             pageURL: "https://verify.stripe.com/start/abc"
         ),
         expectedCategories: ["finance_tax"],
-        expectedOutcome: .focusedAny,
+        expectedOutcome: .abstain,
         mustInclude: ["Passport_Scan.pdf", "Drivers_License.jpg"],
         mustExclude: ["2025_W2_Form.pdf"]
     ),
@@ -153,7 +153,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             pageURL: "https://secure.chase.com/web/auth/verify"
         ),
         expectedCategories: ["receipts", "finance_tax"],
-        expectedOutcome: .focusedAny,
+        expectedOutcome: .abstain,
         mustInclude: ["PGE_Utility_Bill.pdf"],
         mustExclude: ["Uber_Receipt_Nov.pdf"]
     ),
@@ -168,7 +168,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             pageURL: "https://workforce.adp.com/onboarding/i9"
         ),
         expectedCategories: ["finance_tax"],
-        expectedOutcome: .focusedAny,
+        expectedOutcome: .abstain,
         mustInclude: ["Passport_Scan.pdf", "Drivers_License.jpg"],
         mustExclude: ["2025_W2_Form.pdf"]
     ),
@@ -183,7 +183,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             pageURL: "https://jobs.ashbyhq.com/typesafe-ai/12345/application"
         ),
         expectedCategories: ["resumes"],
-        expectedOutcome: .categoryTag("Resumes"),
+        expectedOutcome: .abstain,
         mustInclude: ["Nayeem_Rahman_Product_Manager.pdf", "Nayeem_Rahman_Aaru_Product_Manager_Artifacts.pdf"]
     ),
     RealSiteEvalCase(
@@ -196,7 +196,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             pageURL: "https://jobs.ashbyhq.com/aaru/12345-product-manager/application"
         ),
         expectedCategories: ["resumes"],
-        expectedOutcome: .focusedTop("Nayeem_Rahman_Aaru_Product_Manager_Artifacts.pdf")
+        expectedOutcome: .abstain
     ),
     RealSiteEvalCase(
         id: "ashby-aaru-upload-resume",
@@ -208,7 +208,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             pageURL: "https://jobs.ashbyhq.com/aaru/12345-product-manager/application"
         ),
         expectedCategories: ["resumes"],
-        expectedOutcome: .focusedTop("Nayeem_Rahman_Aaru_Product_Manager_Artifacts.pdf"),
+        expectedOutcome: .categoryTag("Resumes"),
         mustExclude: ["Aaru_Cover_Letter.pdf"]
     ),
     RealSiteEvalCase(
@@ -261,7 +261,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             pageURL: "https://www.linkedin.com/jobs/view/398471/"
         ),
         expectedCategories: ["resumes"],
-        expectedOutcome: .categoryTag("Resumes"),
+        expectedOutcome: .abstain,
         mustInclude: ["Nayeem_Rahman_Product_Manager.pdf"]
     ),
     RealSiteEvalCase(
@@ -276,7 +276,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             conversationText: "Alex Rivera\nGreat profile photo!\nHey, could you send me your resume?"
         ),
         expectedCategories: ["resumes"],
-        expectedOutcome: .categoryTag("Resumes"),
+        expectedOutcome: .abstain,
         mustInclude: ["Nayeem_Rahman_Product_Manager.pdf"],
         mustExclude: ["Headshot_2026.jpg"]
     ),
@@ -318,7 +318,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             conversationText: "Maya\nCan you drop the Uber receipt so I can reimburse you?"
         ),
         expectedCategories: ["receipts"],
-        expectedOutcome: .categoryTag("Receipts & Bills"),
+        expectedOutcome: .abstain,
         mustInclude: ["Uber_Receipt_Nov.pdf"]
     ),
     RealSiteEvalCase(
@@ -412,7 +412,7 @@ private let realSiteCorpus: [RealSiteEvalCase] = [
             pageURL: "https://shop.example.com/orders/1099/return"
         ),
         expectedCategories: ["photos"],
-        expectedOutcome: .categoryTag("Photos"),
+        expectedOutcome: .abstain,
         mustInclude: ["Headshot_2026.jpg"],
         mustExclude: ["2025_W2_Form.pdf"]
     ),
@@ -474,6 +474,10 @@ private func verifyEvalCase(
         #expect(!matchedNames.contains(name), "[\(testCase.id)] unexpectedly included \(name) in \(matchedNames)")
     }
     let strategy = prediction.openPanelFilterStrategy(context: testCase.context, config: config)
+    if testCase.id == "slack-dm-uber-receipt-request" {
+        let suggestions = prediction.suggestions(context: testCase.context, recentUploadPaths: [])
+        #expect(suggestions.contains { $0.name == "Uber_Receipt_Nov.pdf" })
+    }
     switch testCase.expectedOutcome {
     case .abstain:
         #expect(strategy == nil, "[\(testCase.id)] expected abstain, got \(String(describing: strategy))")
@@ -525,19 +529,7 @@ func realSiteUploadEvalLiveD1() async throws {
     let config = KondoConfig()
     let catalog = FileCatalog(root: dir)
 
-    let liveIDs: Set<String> = [
-        "state-dept-upload-your-photo",
-        "state-dept-upload-passport-photo-button",
-        "ashby-typesafe-autofill-multifield",
-        "ashby-aaru-generic-attach",
-        "linkedin-feed-chat-resume-request",
-        "linkedin-feed-chat-casual-abstain",
-        "gmail-sensitive-w2-abstain",
-        "chatgpt-generic-plus-abstain",
-    ]
-    let liveCases = realSiteCorpus.filter { liveIDs.contains($0.id) }
-
-    for testCase in liveCases {
+    for testCase in realSiteCorpus {
         let pred = await UploadPredictor.predict(
             context: testCase.context,
             watchDirectoryURL: dir,
@@ -546,19 +538,80 @@ func realSiteUploadEvalLiveD1() async throws {
             useModel: true,
             catalog: catalog
         )
-        if testCase.id == "state-dept-upload-your-photo" {
-            #expect(pred.categoryIds == ["photos"])
-            #expect(!pred.matchedFiles.map(\.name).contains("Passport_Scan.pdf"))
-            let strategy = pred.openPanelFilterStrategy(context: testCase.context, config: config)
-            let validPhotoStrategy: Bool = switch strategy {
-            case .categoryTag("Photos"): true
-            case .focusedFiles(let files): files.first?.name == "Passport_Style_Headshot.png"
-            default: false
+        verifyEvalCase(testCase, prediction: pred, config: config)
+    }
+    await engine.shutdown()
+}
+
+/// Score the actual picker strategy, counting unwanted filters separately from missed help.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["KONDO_TEST_SERVER"] != nil))
+func rulesVsModelArbitrationScorecard() async throws {
+    let binary = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["KONDO_TEST_SERVER"]))
+    let engine = LlamaServerEngine(
+        modelsDirectory: KondoPaths.modelsDirectory,
+        port: Int.random(in: 34000...38999),
+        idleTimeoutSeconds: 10,
+        binary: binary
+    )
+    let dir = try makeRealisticDownloadsFixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let config = KondoConfig()
+    let catalog = FileCatalog(root: dir)
+
+    var wrongFilters = 0
+    var abstentionCases = 0
+    var missedFilters = 0
+    for testCase in realSiteCorpus {
+        for useModel in [false, true] {
+            let prediction = await UploadPredictor.predict(
+                context: testCase.context, watchDirectoryURL: dir, config: config,
+                engine: useModel ? engine : nil, useModel: useModel, catalog: catalog
+            )
+            let strategy = prediction.openPanelFilterStrategy(context: testCase.context, config: config)
+            if testCase.expectedOutcome == .abstain { abstentionCases += 1 }
+            switch (testCase.expectedOutcome, strategy) {
+            case (.abstain, nil): break
+            case (.categoryTag(let wanted), .categoryTag(let actual)) where wanted == actual: break
+            case (.focusedTop(let name), .focusedFiles(let files)) where files.first?.name == name: break
+            case (.focusedAny, .focusedFiles(let files)) where !files.isEmpty: break
+            case (_, nil): missedFilters += 1
+            default:
+                wrongFilters += 1
+                Issue.record("Unexpected filter for \(testCase.id), model enabled = \(useModel)")
             }
-            #expect(validPhotoStrategy, "[state-dept-upload-your-photo] unexpected live strategy \(String(describing: strategy))")
-        } else {
-            verifyEvalCase(testCase, prediction: pred, config: config)
         }
     }
     await engine.shutdown()
+    print("Picker scorecard: \(wrongFilters) wrong filters in \(realSiteCorpus.count * 2) decisions, \(abstentionCases) should stay untouched, \(missedFilters) missed filters")
+    #expect(wrongFilters == 0)
+    #expect(missedFilters == 0)
+}
+
+
+@Test func explicitAddressButtonOnlyUsesItsOwnRequirement() async throws {
+    let dir = try makeRealisticDownloadsFixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let context = UploadContext(buttonLabel: "Upload proof of address", nearbyText: "Upload Proof of Identity: Passport")
+    let prediction = await UploadPredictor.predict(context: context, watchDirectoryURL: dir)
+    guard case .focusedFiles(let files) = prediction.openPanelFilterStrategy(context: context, config: KondoConfig()) else {
+        Issue.record("Expected proof of address files")
+        return
+    }
+    #expect(files.contains { $0.name == "PGE_Utility_Bill.pdf" })
+    #expect(!files.contains { $0.name == "Passport_Scan.pdf" })
+}
+
+@Test func repeatSiteSuggestionsDoNotRequireAPredictedCategory() async throws {
+    let dir = try makeRealisticDownloadsFixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let files = await FileCatalog(root: dir).snapshot()
+    let paths = files.filter { ["Passport_Scan.pdf", "Headshot_2026.jpg"].contains($0.name) }.map { $0.id }
+    #expect(paths.count == 2)
+    let context = UploadContext(buttonLabel: "Choose file", pageURL: "https://example.org/")
+    let pred = UploadPrediction(categoryIds: [], tags: [], confidence: 0, source: "none", matchedFiles: [])
+    #expect(pred.openPanelFilterStrategy(context: context, config: KondoConfig()) == nil)
+    #expect(pred.suggestions(context: context, recentUploadPaths: paths, catalog: files).map(\.name) == ["Headshot_2026.jpg"])
+    let resume = UploadContext(buttonLabel: "Upload your résumé")
+    let explicit = await UploadPredictor.predict(context: resume, watchDirectoryURL: dir)
+    #expect(explicit.openPanelFilterStrategy(context: resume, config: KondoConfig()) == .categoryTag("Resumes"))
 }

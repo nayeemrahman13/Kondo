@@ -148,6 +148,13 @@ public actor Ledger {
                 decision_json TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_operations_created_at ON operations(created_at DESC);
+            CREATE TABLE IF NOT EXISTS uploads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                file_path TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                created_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_uploads_domain ON uploads(domain, created_at DESC);
             """
         )
     }
@@ -282,6 +289,88 @@ public actor Ledger {
             if sqlite3_prepare_v2(db, "DELETE FROM seen_files WHERE path = ?", -1, &delStmt, nil) == SQLITE_OK {
                 sqlite3_bind_text(delStmt, 1, path, -1, sqliteTransient)
                 sqlite3_step(delStmt)
+            }
+        }
+    }
+
+    // MARK: - Upload Memory
+
+    /// Records which file the user confirmed in an upload panel for a domain, so repeat
+    /// uploads to the same site can be surfaced first.
+    public func recordUpload(path: String, domain: String) throws {
+        let db = try requireDB()
+        try pruneMissingUploads()
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(
+            db,
+            "INSERT INTO uploads (file_path, domain, created_at) VALUES (?, ?, ?)",
+            -1,
+            &stmt,
+            nil
+        ) == SQLITE_OK else {
+            throw LedgerError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        sqlite3_bind_text(stmt, 1, path, -1, sqliteTransient)
+        sqlite3_bind_text(stmt, 2, domain, -1, sqliteTransient)
+        sqlite3_bind_double(stmt, 3, Date().timeIntervalSince1970)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw LedgerError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+    }
+
+    /// Distinct file paths previously confirmed for `domain`, most recent first.
+    public func recentUploadPaths(domain: String, limit: Int = 5) throws -> [String] {
+        let db = try requireDB()
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(
+            db,
+            """
+            SELECT file_path FROM uploads WHERE domain = ?
+            GROUP BY file_path ORDER BY MAX(created_at) DESC LIMIT ?
+            """,
+            -1,
+            &stmt,
+            nil
+        ) == SQLITE_OK else {
+            throw LedgerError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        sqlite3_bind_text(stmt, 1, domain, -1, sqliteTransient)
+        sqlite3_bind_int(stmt, 2, Int32(clamping: limit))
+        var paths: [String] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let ptr = sqlite3_column_text(stmt, 0) {
+                paths.append(String(cString: ptr))
+            }
+        }
+        return paths
+    }
+
+    /// Drops upload memory for files that no longer exist, so archived or deleted
+    /// downloads never rank first.
+    private func pruneMissingUploads() throws {
+        let db = try requireDB()
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "SELECT DISTINCT file_path FROM uploads", -1, &stmt, nil) == SQLITE_OK else {
+            throw LedgerError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        var missing: [String] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let ptr = sqlite3_column_text(stmt, 0) {
+                let path = String(cString: ptr)
+                if !FileManager.default.fileExists(atPath: path) {
+                    missing.append(path)
+                }
+            }
+        }
+        for path in missing {
+            var delStmt: OpaquePointer?
+            defer { sqlite3_finalize(delStmt) }
+            if sqlite3_prepare_v2(db, "DELETE FROM uploads WHERE file_path = ?", -1, &delStmt, nil) == SQLITE_OK {
+                sqlite3_bind_text(delStmt, 1, path, -1, sqliteTransient)
+                _ = sqlite3_step(delStmt)
             }
         }
     }
