@@ -99,7 +99,7 @@ struct SettingsView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Organize recent files")
-                        Text("Check the 10 newest files and skip those with Finder tags.")
+                        Text("Tag the 10 newest files that don't have Finder tags yet.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -109,7 +109,9 @@ struct SettingsView: View {
                     Button(state.isTaggingRecent ? "Organizing…" : "Organize Now") {
                         state.tagRecentDownloads()
                     }
-                    .disabled(state.isTaggingRecent || !state.isModelReady || !state.hasDownloadsAccess)
+                    // Before the model is ready the pass still covers installers,
+                    // which the deterministic rule tags without any model.
+                    .disabled(state.isTaggingRecent || !state.hasDownloadsAccess)
                 }
                 feedback
             }

@@ -64,9 +64,11 @@ In **Settings → Working Set**, Kondo can also watch your Desktop (the default 
 
 In **Settings → Cleanup**, turn on **Suggest archive batches daily** to have the local d1 model review up to 20 files at a time. It looks for old one-time installers or exports, exact duplicates and content-level newer revisions across your working set, passes or coupons that expired at least 8 days ago according to an explicit date, and ephemeral screenshots older than 48 hours. A file is suggested only when the model is confident and also rates the file's usefulness as low. Nothing moves until you select suggestions and confirm. Approved files move into a `.Kondo Archive/<batch>` folder beside the original. Nothing is deleted. Each move is recorded in the ledger, and **Activity** offers **Undo** for one file or **Undo Batch** for the whole batch. Undo refuses to overwrite a file that now sits at the original path, or to restore an archived file that was edited after archiving.
 
+The same pane lists **Exact Duplicates** separately: groups of byte-identical files found by checksum, with Kondo's suggested keeper first. This part is pure math, no model, so it appears before setup finishes and a duplicate is only ever claimed when the bytes match exactly. Archiving a copy goes through the same review-and-undo flow.
+
 ### Action & obligation triage
 
-When Kondo classifies or indexes files, the local d1 model also flags **Needs Action** (unpaid bills, unsigned contracts, open deadlines), **Ready to Expense** (reimbursable receipts), and **Tax Relevant** (W-2, 1099, 1040, deductible receipts) documents. Review active items in **Settings → Actions** (with **Mark Done** per file revision), search for them in the file finder, or optionally apply matching Finder tags in Downloads via **Settings → Downloads → Tag action & obligation files**.
+When Kondo classifies or indexes files, the local d1 model also flags **Needs Action** (unpaid bills, unsigned contracts, open deadlines), **Ready to Expense** (reimbursable receipts), and **Tax Relevant** (W-2, 1099, 1040, deductible receipts) documents. Review active items in **Settings → Actions** (with **Mark Done** per file revision), search for them in the file finder, or optionally apply matching Finder tags in Downloads via **Settings → Downloads → Tag action & obligation files**. When files need action, the menu bar icon shows it and the menu links straight to the Actions pane.
 
 ### Find a file from anywhere
 

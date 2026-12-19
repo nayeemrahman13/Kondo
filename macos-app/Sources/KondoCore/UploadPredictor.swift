@@ -170,6 +170,23 @@ public struct UploadContext: Codable, Equatable, Sendable {
         "whatsapp", "chatgpt", "openai", "claude", "gemini", "api", "io", "co", "ai",
     ]
 
+    /// Registrable domain (host) of the page that opened the panel, lowercased; empty when no URL was captured.
+    /// Used as the key for per-site upload memory.
+    public var uploadDomain: String {
+        let trimmed = pageURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let parsed = URL(string: trimmed) ?? URL(string: "https://\(trimmed)")
+        return (parsed?.host ?? trimmed).lowercased()
+    }
+
+    /// True when the page URL is a curated job-application surface (ATS hosts, /careers, /apply).
+    /// These hosts are an allowlist, so a category match from them is trusted like a button match —
+    /// unlike an incidental keyword in an arbitrary URL.
+    public var isDedicatedJobSurface: Bool {
+        let lowerURL = pageURL.lowercased()
+        return !lowerURL.isEmpty && Self.dedicatedJobURLHints.contains { lowerURL.contains($0) }
+    }
+
     /// Extracts meaningful company/slug tokens from `pageURL` host and path segments, dropping boilerplate and IDs.
     public var urlHintTokens: [String] {
         let trimmed = pageURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -228,6 +245,19 @@ public enum OpenPanelFilterStrategy: Equatable, Sendable {
     case categoryTag(String)
 }
 
+/// Where a prediction's category came from. Rule confidences are assigned constants, not
+/// calibrated probabilities, so filtering decisions gate on this provenance instead of a threshold.
+public enum EvidenceOrigin: String, Codable, Sendable, Equatable {
+    case button
+    case nearby
+    case conversation
+    case url
+    case window
+    case extensions
+    case requirement
+    case model
+}
+
 public struct UploadPrediction: Codable, Equatable, Sendable {
     public let categoryIds: [String]
     public let tags: [String]
@@ -238,6 +268,7 @@ public struct UploadPrediction: Codable, Equatable, Sendable {
     public let source: String
     public let matchedFiles: [MatchedFile]
     public let latencyMs: Double
+    public let evidenceOrigin: EvidenceOrigin?
 
     public init(
         categoryIds: [String],
@@ -248,7 +279,8 @@ public struct UploadPrediction: Codable, Equatable, Sendable {
         confidence: Double,
         source: String,
         matchedFiles: [MatchedFile],
-        latencyMs: Double = 0
+        latencyMs: Double = 0,
+        evidenceOrigin: EvidenceOrigin? = nil
     ) {
         self.categoryIds = categoryIds
         self.tags = tags
@@ -259,6 +291,27 @@ public struct UploadPrediction: Codable, Equatable, Sendable {
         self.source = source
         self.matchedFiles = matchedFiles
         self.latencyMs = latencyMs
+        self.evidenceOrigin = evidenceOrigin
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case categoryIds, tags, displayLabel, documentTypes, spotlightKeywords
+        case confidence, source, matchedFiles, latencyMs, evidenceOrigin
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        categoryIds = try container.decode([String].self, forKey: .categoryIds)
+        tags = try container.decode([String].self, forKey: .tags)
+        displayLabel = try container.decode(String.self, forKey: .displayLabel)
+        documentTypes = try container.decode([DocumentType].self, forKey: .documentTypes)
+        spotlightKeywords = try container.decode([String].self, forKey: .spotlightKeywords)
+        confidence = try container.decode(Double.self, forKey: .confidence)
+        source = try container.decode(String.self, forKey: .source)
+        matchedFiles = try container.decode([MatchedFile].self, forKey: .matchedFiles)
+        latencyMs = try container.decode(Double.self, forKey: .latencyMs)
+        // Older records predate provenance tracking; treat them as unproven.
+        evidenceOrigin = try container.decodeIfPresent(EvidenceOrigin.self, forKey: .evidenceOrigin)
     }
 
     /// Returns the clear top-scoring subset of matched files when context distinguishes them from the rest.
@@ -296,11 +349,127 @@ public struct UploadPrediction: Codable, Equatable, Sendable {
         return nil
     }
 
+    /// Why a panel filter is withheld even though a prediction exists, so the decision is
+    /// observable in logs and replayable against real dialogs instead of silently missing.
+    public enum FilterSuppression: String, Sendable, Equatable {
+        /// No label to show or nothing matched locally.
+        case noEvidence
+        /// The only trigger was incidental page chrome: a keyword in the URL, the window title,
+        /// or an extension list, and no matched file's name corroborates the context.
+        case uncorroboratedContext
+        /// A file that just arrived, plausibly the one being uploaded, would be hidden by the filter.
+        case freshFileHidden
+    }
+
+    /// Kondo stays out of the way (no AX writes, plain Finder behavior) unless the context
+    /// actually supports the filter. Trusted provenance: the clicked button or adjacent form
+    /// instructions, an explicit acceptable-documents requirement, a curated job-board URL,
+    /// or a model match at real confidence. Everything else — incidental URL words, window
+    /// titles, extension lists, low-confidence model output — must be corroborated by a
+    /// matched file whose name overlaps the context, or the panel is left untouched.
+    public func filterSuppressionReason(
+        context: UploadContext,
+        config: KondoConfig,
+        recentFiles: [MatchedFile] = []
+    ) -> FilterSuppression? {
+        guard !displayLabel.isEmpty, !matchedFiles.isEmpty else { return .noEvidence }
+        let originTrusted: Bool
+        switch source {
+        case "requirement":
+            originTrusted = true
+        case "d1-2B":
+            originTrusted = confidence >= 0.75
+        case "rule":
+            switch evidenceOrigin {
+            case .button, .nearby, .conversation:
+                originTrusted = true
+            case .url where context.isDedicatedJobSurface:
+                originTrusted = true
+            default:
+                originTrusted = false
+            }
+        default:
+            originTrusted = false
+        }
+        if !originTrusted && !hasContextCorroboration(context: context) {
+            return .uncorroboratedContext
+        }
+        if hidesPlausibleFreshFile(recentFiles: recentFiles) {
+            return .freshFileHidden
+        }
+        return nil
+    }
+
+    /// True when some matched file's name shares a term with the button, form text, conversation,
+    /// window title, or URL — evidence beyond a tag overlap alone.
+    private func hasContextCorroboration(context: UploadContext) -> Bool {
+        let urlTokens = Set(context.urlHintTokens)
+        let contextTerms = Set(
+            [
+                context.buttonLabel,
+                context.nearbyText,
+                context.recentConversationTail,
+                context.windowTitle,
+            ]
+            .joined(separator: " ")
+            .lowercased()
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init)
+        )
+        .filter { $0.count > 2 && !Self.corroborationStopwords.contains($0) }
+        return matchedFiles.contains { file in
+            let nameTerms = Set(
+                (file.name as NSString).deletingPathExtension
+                .lowercased()
+                .split { !$0.isLetter && !$0.isNumber }
+                .map(String.init)
+            )
+            return !urlTokens.intersection(nameTerms).isEmpty
+                || !contextTerms.intersection(nameTerms).isEmpty
+        }
+    }
+
+    private static let corroborationStopwords: Set<String> = [
+        "file", "files", "upload", "uploads", "choose", "select", "browse", "open", "add",
+        "send", "share", "insert", "attach", "attachment", "click", "here", "device",
+        "computer", "the", "your", "our", "and", "for", "from", "with", "this", "that",
+        "into", "document", "documents", "form", "forms", "pdf", "jpg", "jpeg", "png",
+        "image", "images", "photo", "photos", "picture", "pictures", "avatar", "resume",
+        "resumes", "cover", "letter", "receipt", "receipts", "invoice", "invoices",
+        "bill", "bills", "screenshot", "screenshots", "video", "videos", "audio",
+        "new", "page", "www", "com", "http", "https", "online", "account", "update",
+    ]
+
+    /// A fresh file the filter would hide. Only a file the predicted category could plausibly
+    /// claim blocks the filter: a just-downloaded installer or unrelated media recording
+    /// doesn't guard a resume upload, and a filename that names a different category
+    /// doesn't either. Generic names ("document 1.pdf", "IMG_0432.jpg") still block,
+    /// because they could be exactly the file being uploaded.
+    private func hidesPlausibleFreshFile(recentFiles: [MatchedFile]) -> Bool {
+        let matchedPaths = Set(matchedFiles.map(\.path))
+        let cutoff = Date().timeIntervalSince1970 - 600
+        return recentFiles.contains { file in
+            guard file.modifiedTimestamp >= cutoff, !matchedPaths.contains(file.path) else { return false }
+            let ext = (file.name as NSString).pathExtension.lowercased()
+            if FileExtensionSets.installers.contains(ext) { return false }
+            if FileExtensionSets.media.contains(ext), !categoryIds.contains("media_recordings") { return false }
+            let inferred = DocumentType.infer(fileName: file.name)
+            return inferred.isEmpty || inferred.contains { categoryIds.contains($0.parentCategoryId) }
+        }
+    }
+
     /// Chooses the broadest Open Panel filter consistent with positive evidence:
     /// narrows to specific filenames only for a clear context winner (`focusedMatches`), strict sensitive KYC bundles,
     /// payment proof, explicit extension constraints, folders mode, or untagged-only matches; otherwise uses the category tag.
-    public func openPanelFilterStrategy(context: UploadContext, config: KondoConfig) -> OpenPanelFilterStrategy? {
-        guard !displayLabel.isEmpty, !matchedFiles.isEmpty else { return nil }
+    /// Returns `nil` whenever `filterSuppressionReason` says the context can't support a filter.
+    public func openPanelFilterStrategy(
+        context: UploadContext,
+        config: KondoConfig,
+        recentFiles: [MatchedFile] = []
+    ) -> OpenPanelFilterStrategy? {
+        guard filterSuppressionReason(context: context, config: config, recentFiles: recentFiles) == nil else {
+            return nil
+        }
         if let focused = focusedMatches {
             return .focusedFiles(focused)
         }
@@ -390,6 +559,21 @@ public enum UploadPredictor {
         case url
         case window
         case extensions
+
+        var evidence: EvidenceOrigin {
+            switch self {
+            case .button: .button
+            case .nearby: .nearby
+            case .conversation: .conversation
+            case .url: .url
+            case .window: .window
+            case .extensions: .extensions
+            }
+        }
+    }
+
+    private static func evidenceOrigin(for origin: Tier0Origin) -> EvidenceOrigin {
+        origin.evidence
     }
 
     private struct Tier0Result: Sendable {
@@ -427,7 +611,8 @@ public enum UploadPredictor {
         engine: (any DecisionEngine)? = nil,
         useModel: Bool = false,
         catalog: FileCatalog? = nil,
-        limit: Int = 8
+        limit: Int = 8,
+        recentUploadPaths: [String] = []
     ) async -> UploadPrediction {
         let start = CFAbsoluteTimeGetCurrent()
         var context = context
@@ -451,7 +636,8 @@ public enum UploadPredictor {
                 sanitizedNearby: sanitizedNearby,
                 limit: limit,
                 config: config,
-                intent: intent
+                intent: intent,
+                recentUploadPaths: recentUploadPaths
             )
             guard useModel, let engine, ranked.count >= 2, !Task.isCancelled else {
                 return ranked
@@ -479,7 +665,27 @@ public enum UploadPredictor {
             if !matches.isEmpty || (type != .resume && type != .receipt) {
                 return UploadPrediction(categoryIds: [type.parentCategoryId], tags: [tag],
                     displayLabel: type.displayName, documentTypes: [type], spotlightKeywords: [type.spotlightKeyword],
-                    confidence: 0.95, source: "rule", matchedFiles: matches)
+                    confidence: 0.95, source: "rule", matchedFiles: matches, evidenceOrigin: .button)
+            }
+        }
+
+        // 0.5 Without an engine, a clicked button that names a category filters instantly
+        // instead of showing nothing while a model the user doesn't have yet loads. With
+        // the model available the button match still acts as a veto downstream, but the
+        // model may refine within the category (payment proof, document type), so it runs.
+        if engine == nil || !useModel {
+            if let tier0, tier0.origin == .button, !tier0.categoryIds.isEmpty {
+                let tags = tier0.categoryIds.map { config.category(for: $0).displayName }
+                let matched = await retrieve(tags: tags)
+                return UploadPrediction(
+                    categoryIds: tier0.categoryIds,
+                    tags: tags,
+                    confidence: tier0.confidence,
+                    source: "rule",
+                    matchedFiles: matched,
+                    latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000.0,
+                    evidenceOrigin: .button
+                )
             }
         }
 
@@ -511,7 +717,8 @@ public enum UploadPredictor {
                     confidence: requirement.confidence,
                     source: "requirement",
                     matchedFiles: matched,
-                    latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+                    latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000.0,
+                    evidenceOrigin: .requirement
                 )
             }
         }
@@ -553,14 +760,19 @@ public enum UploadPredictor {
                                 confidence: intent.confidence,
                                 source: "d1-2B",
                                 matchedFiles: matches,
-                                latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+                                latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000.0,
+                                evidenceOrigin: .model
                             )
                         }
                     }
                 }
             case .abstained:
-                if isAmbiguousUpload && context.isGenericButtonLabel
-                    && tier0?.origin != .button && tier0?.origin != .url {
+                // The model read the surface and found no concrete artifact named. That
+                // verdict outranks incidental URL, window-title, nearby, and extension
+                // matches: Kondo stays out of the way instead of filtering anyway. An
+                // explicit clicked-button category survives (step 0.5 already returned it
+                // in the no-engine case; with the engine it still falls through below).
+                if tier0?.origin != .button {
                     return UploadPrediction(
                         categoryIds: [],
                         tags: [],
@@ -584,7 +796,8 @@ public enum UploadPredictor {
                 confidence: tier0.confidence,
                 source: "rule",
                 matchedFiles: matched,
-                latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+                latencyMs: (CFAbsoluteTimeGetCurrent() - start) * 1000.0,
+                evidenceOrigin: Self.evidenceOrigin(for: tier0.origin)
             )
         }
 
@@ -670,7 +883,8 @@ public enum UploadPredictor {
     private static func rank(_ files: [CatalogFile], root: URL, tags: [String],
                              types: [DocumentType], context: UploadContext,
                              sanitizedNearby: String? = nil, limit: Int,
-                             config: KondoConfig = KondoConfig(), intent: DocumentIntent? = nil) -> [MatchedFile] {
+                             config: KondoConfig = KondoConfig(), intent: DocumentIntent? = nil,
+                             recentUploadPaths: [String] = []) -> [MatchedFile] {
         let rootDepth = root.pathComponents.count
         let wanted = Set(tags.map { $0.lowercased() })
         let keywords = Set(types.map { $0.spotlightKeyword })
@@ -699,6 +913,8 @@ public enum UploadPredictor {
                 "application", "apply", "autofill", "field", "fields", "key",
             ])
         let queryTokens = DocumentProfile.tokens(hints.joined(separator: " "))
+        let now = Date().timeIntervalSince1970
+        let recentUploads = Set(recentUploadPaths)
         let allowsCategoryTagFallback = !types.isEmpty
             && types.allSatisfy { !["finance_tax", "dev_config"].contains($0.parentCategoryId) }
         var matches: [MatchedFile] = []
@@ -724,7 +940,16 @@ public enum UploadPredictor {
             }
             let typeMatch = profile?.type.map(types.contains) == true
             if types.isEmpty {
-                guard wanted.isEmpty || overlap > 0 else { continue }
+                if overlap == 0, !wanted.isEmpty {
+                    // A file that just arrived and hasn't been tagged yet can still belong when
+                    // its filename names the wanted category: a resume downloaded moments ago
+                    // must never be invisible to a resume filter while stale tagged copies show.
+                    let inferredCategoryIds = Set(DocumentType.infer(fileName: file.name).map(\.parentCategoryId))
+                    let nameMatchesWanted = inferredCategoryIds.contains { id in
+                        wanted.contains(config.category(for: id).displayName.lowercased())
+                    }
+                    guard nameMatchesWanted else { continue }
+                }
             } else if !typeMatch && !explicit && !inferred {
                 let conflictingProfileType = profile?.type.map { !types.contains($0) } == true
                 let inferredAll = DocumentType.infer(fileName: file.name)
@@ -739,7 +964,15 @@ public enum UploadPredictor {
             let content = profile?.overlap(queryTokens) ?? 0
             let semantic = profile.flatMap { intent?.score($0) } ?? 0
             let evidence = min(4, content) + min(3, relevance) + urlRelevance + semantic
+            // Recency breaks ties toward the file the user probably just downloaded. It is
+            // deliberately too small to manufacture the >= 2.0 gap that `focusedMatches`
+            // requires, so evidence still decides who leads.
+            let ageSeconds = now - file.modified.timeIntervalSince1970
+            let recencyBoost: Double = ageSeconds <= 900 ? 1.5 : (ageSeconds <= 7200 ? 0.75 : 0)
+            // A file confirmed in a previous panel on this domain is what the user came back for.
+            let uploadBoost: Double = recentUploads.contains(file.id) ? 3 : 0
             let score = Double(overlap * 4 + evidence) + (typeMatch ? 2 : 0) + (explicit ? 0.5 : 0)
+                + recencyBoost + uploadBoost
             matches.append(MatchedFile(path: file.id, name: file.name, tags: file.tags,
                                        modifiedTimestamp: file.modified.timeIntervalSince1970, matchScore: score))
         }

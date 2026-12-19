@@ -450,6 +450,18 @@ public actor LlamaServerEngine: DecisionEngine {
         return try JSONDecoder().decode(SystemOneResponse.self, from: data)
     }
 
+    /// Starts llama-server ahead of an anticipated request. A fresh download predicts an
+    /// upload minutes later, so the picker should never pay the cold start in front of the
+    /// user. No-op when a request is already in flight or the server is already healthy.
+    /// Best-effort: any startup failure is swallowed and retried by the next real request.
+    public func warmUp() async {
+        guard !busy, !closed else { return }
+        cancelIdleTimer()
+        startPressureMonitor()
+        _ = try? await ensureRunning(needsVision: false)
+        scheduleIdleShutdown()
+    }
+
     private func finishRequest() {
         if !waiters.isEmpty {
             waiters.removeFirst().resume()

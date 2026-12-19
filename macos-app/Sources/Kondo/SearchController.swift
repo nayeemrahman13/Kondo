@@ -321,7 +321,10 @@ final class SearchModel: NSObject {
 
     private func searchContent(_ request: FileSearch) {
         let search = NSMetadataQuery()
+        // Content search must span every capture root, matching the filename/tag/profile
+        // search the UI already promises ("one local index across these folders").
         search.searchScopes = [root.path]
+            + config.captureDirectoryURLs.filter { $0 != root }.map(\.path)
         let predicates = request.terms.map {
             NSPredicate(format: "kMDItemTextContent CONTAINS[cd] %@", $0)
         }

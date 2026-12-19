@@ -506,11 +506,11 @@ private func makeUploadFixtureDir() throws -> URL {
     let winner = MatchedFile(path: "/Downloads/Aaru_PM.pdf", name: "Aaru_PM.pdf", tags: ["Resumes"], modifiedTimestamp: 1, matchScore: 10.0)
 
     // 1. Clear company/context winner -> focusedFiles([winner])
-    let aaruPred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], confidence: 0.9, source: "rule", matchedFiles: [winner, tagged1])
+    let aaruPred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], confidence: 0.9, source: "rule", matchedFiles: [winner, tagged1], evidenceOrigin: .button)
     #expect(aaruPred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Upload Resume"), config: config) == .focusedFiles([winner]))
 
     // 2. Normal "Upload Resume" with no single winner (even with 1 extra untagged file alongside tagged resumes) -> categoryTag("Resumes")
-    let normalResumePred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], documentTypes: [.resume], confidence: 0.95, source: "rule", matchedFiles: [tagged1, tagged2, untagged])
+    let normalResumePred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], documentTypes: [.resume], confidence: 0.95, source: "rule", matchedFiles: [tagged1, tagged2, untagged], evidenceOrigin: .button)
     #expect(normalResumePred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Upload Resume"), config: config) == .categoryTag("Resumes"))
 
     // 3. Strict sensitive KYC requirement (Proof of Identity) -> focusedFiles
@@ -528,7 +528,7 @@ private func makeUploadFixtureDir() throws -> URL {
     #expect(normalResumePred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Upload Resume", allowedExtensions: ["pdf"]), config: config) == .focusedFiles([tagged1, tagged2, untagged]))
 
     // 6. Untagged-only matches (e.g. before user tags files) -> focusedFiles so tag:Resumes isn't empty
-    let untaggedPred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], confidence: 0.9, source: "rule", matchedFiles: [untagged])
+    let untaggedPred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], confidence: 0.9, source: "rule", matchedFiles: [untagged], evidenceOrigin: .button)
     #expect(untaggedPred.openPanelFilterStrategy(context: UploadContext(buttonLabel: "Upload Resume"), config: config) == .focusedFiles([untagged]))
 }
 

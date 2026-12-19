@@ -918,6 +918,13 @@ final class UploadPickerMonitor {
     private var configProvider: () -> KondoConfig
     private var engineProvider: () -> (any DecisionEngine)?
     var onPrediction: ((UploadPrediction) -> Void)?
+    /// Fired with (file name, domain) when the user confirms a file in an upload panel,
+    /// so repeat uploads to the same site can be ranked first next time.
+    var onUploadConfirmed: ((String, String) -> Void)?
+    /// Supplies the file paths previously confirmed for a domain, most recent first.
+    var recentUploadsProvider: ((String) async -> [String])?
+    private var activePanelDomain = ""
+    private var latestPanelSelection: [String]?
 
     init(
         catalog: FileCatalog,
@@ -1006,6 +1013,7 @@ final class UploadPickerMonitor {
                 if let captured = captureClickSnapshot(at: loc) {
                     self.lastClick = captured.snapshot
                     self.lastClickElement = captured.hitElement
+                    self.trackPanelSelection(clickLoc: loc, hit: captured.hitElement)
                 }
             }
         }
@@ -1059,7 +1067,70 @@ final class UploadPickerMonitor {
         activeFilterMode = nil
         ownerPID = nil
         lastClickElement = nil
+        activePanelDomain = ""
+        latestPanelSelection = nil
         indicator.hide()
+    }
+
+    /// Tracks the open panel's file selection on every click inside it, and records the
+    /// confirmed file when the click lands on the panel's confirm button, before the
+    /// panel can close. Best-effort: if the AX read fails, no memory is recorded and
+    /// nothing else changes.
+    private func trackPanelSelection(clickLoc: CGPoint, hit: AXUIElement?) {
+        guard let panel = activePanel,
+              let panelFrame = axFrame(panel),
+              panelFrame.contains(clickLoc) else { return }
+        latestPanelSelection = selectedFilenames(in: panel)
+        guard let hit else { return }
+        let role = axAttributeString(hit, kAXRoleAttribute) ?? ""
+        let title = (axAttributeString(hit, kAXTitleAttribute) ?? "").lowercased()
+        guard role == kAXButtonRole,
+              ["open", "choose", "upload", "select", "attach"].contains(title),
+              let name = latestPanelSelection?.first,
+              !name.isEmpty,
+              !activePanelDomain.isEmpty else { return }
+        Self.logger.info(
+            "Confirmed upload on \(self.activePanelDomain, privacy: .private(mask: .hash))"
+        )
+        onUploadConfirmed?(name, activePanelDomain)
+    }
+
+    /// Selected row names from an open panel's file outline, or nil when none can be read.
+    private func selectedFilenames(in panel: AXUIElement) -> [String]? {
+        let nodes = collectTree(panel, maxDepth: 7, maxNodes: 220)
+        guard let outline = nodes.first(where: {
+            (axAttributeString($0, kAXRoleAttribute) ?? "") == kAXOutlineRole
+        }) else { return nil }
+        let rows = axAttributeChildren(outline, kAXSelectedChildrenAttribute)
+        guard !rows.isEmpty else { return nil }
+        return rows.compactMap { row in
+            if let value = axAttributeString(row, kAXValueAttribute) { return value }
+            for child in axAttributeChildren(row) {
+                if let text = axAttributeString(child, kAXValueAttribute)
+                    ?? axAttributeString(child, kAXTitleAttribute) {
+                    return text
+                }
+            }
+            return nil
+        }
+    }
+
+    /// Files that arrived within the last 10 minutes, newest first, for the fresh-file valve.
+    private static func freshFileSnapshots(from catalog: FileCatalog) async -> [MatchedFile] {
+        let cutoff = Date().timeIntervalSince1970 - 600
+        return await catalog.snapshot()
+            .filter { $0.modified.timeIntervalSince1970 >= cutoff }
+            .sorted { $0.modified > $1.modified }
+            .prefix(20)
+            .map { file in
+                MatchedFile(
+                    path: file.id,
+                    name: file.name,
+                    tags: file.tags,
+                    modifiedTimestamp: file.modified.timeIntervalSince1970,
+                    matchScore: 0
+                )
+            }
     }
 
     private func tick() {
@@ -1168,6 +1239,7 @@ final class UploadPickerMonitor {
             pageURL: snapshot.pageURL,
             conversationText: convCapture.text
         )
+        activePanelDomain = ctx.uploadDomain
 
         let containerDesc: String = if let sz = convCapture.containerSize {
             "\(Int(sz.width.rounded()))x\(Int(sz.height.rounded()))"
@@ -1181,13 +1253,18 @@ final class UploadPickerMonitor {
         lastClick = nil
         lastClickElement = nil
         retrieval = Task { [weak self, catalog] in
+            let domain = ctx.uploadDomain
+            let recentUploads = domain.isEmpty
+                ? []
+                : (await self?.recentUploadsProvider?(domain) ?? [])
             let prediction = await UploadPredictor.predict(
                 context: ctx,
                 watchDirectoryURL: watchURL,
                 config: config,
                 engine: engine,
                 useModel: engine != nil,
-                catalog: catalog
+                catalog: catalog,
+                recentUploadPaths: recentUploads
             )
             guard !Task.isCancelled, let self, self.isRunning,
                   self.configProvider().uploadFilteringEnabled,
@@ -1196,12 +1273,21 @@ final class UploadPickerMonitor {
 
             let cats = prediction.categoryIds.isEmpty ? "none" : prediction.categoryIds.joined(separator: ",")
             let conf = String(format: "%.2f", prediction.confidence)
+            let originDesc = prediction.evidenceOrigin?.rawValue ?? "none"
 
-            guard AccessibilityTools.isTrusted(),
-                  let strategy = prediction.openPanelFilterStrategy(context: ctx, config: config) else {
-                // Never filter a file dialog to an empty state; stay silent if nothing matches locally.
+            guard AccessibilityTools.isTrusted() else { return }
+            let recentFiles = await Self.freshFileSnapshots(from: catalog)
+            let suppression = prediction.filterSuppressionReason(
+                context: ctx, config: config, recentFiles: recentFiles
+            )
+            guard suppression == nil,
+                  let strategy = prediction.openPanelFilterStrategy(
+                      context: ctx, config: config, recentFiles: recentFiles
+                  ) else {
+                // Never filter a file dialog to an empty state, and never on context the
+                // surface doesn't support. Staying silent is the abstention path.
                 Self.logger.info(
-                    "OpenPanel decision source=\(prediction.source, privacy: .public) categories=\(cats, privacy: .public) confidence=\(conf, privacy: .public) matches=\(prediction.matchedFiles.count, privacy: .public) strategy=none applied=none"
+                    "OpenPanel decision source=\(prediction.source, privacy: .public) origin=\(originDesc, privacy: .public) categories=\(cats, privacy: .public) confidence=\(conf, privacy: .public) matches=\(prediction.matchedFiles.count, privacy: .public) suppressed=\(suppression?.rawValue ?? "none", privacy: .public) strategy=none applied=none"
                 )
                 return
             }
@@ -1251,15 +1337,16 @@ final class UploadPickerMonitor {
             let appliedDesc = appliedMode?.logName ?? "none"
             let focusedCount = prediction.focusedMatches?.count ?? 0
             Self.logger.info(
-                "OpenPanel decision source=\(prediction.source, privacy: .public) categories=\(cats, privacy: .public) confidence=\(conf, privacy: .public) matches=\(prediction.matchedFiles.count, privacy: .public) focused=\(focusedCount, privacy: .public) strategy=\(strategyDesc, privacy: .public) applied=\(appliedDesc, privacy: .public)"
+                "OpenPanel decision source=\(prediction.source, privacy: .public) origin=\(originDesc, privacy: .public) categories=\(cats, privacy: .public) confidence=\(conf, privacy: .public) matches=\(prediction.matchedFiles.count, privacy: .public) focused=\(focusedCount, privacy: .public) strategy=\(strategyDesc, privacy: .public) applied=\(appliedDesc, privacy: .public)"
             )
 
             // Only show the quiet confirmation pill when Kondo actually filtered the dialog.
             guard let appliedMode else { return }
             self.activeFilterMode = appliedMode
             self.onPrediction?(prediction)
-            let quickPicks = (strategyDesc == "tag" && prediction.matchedFiles.count >= 2)
-                ? Array(prediction.matchedFiles.prefix(3))
+            // Chips only for a clear context winner; a loose tag overlap is not a confident pick.
+            let quickPicks = (strategyDesc == "tag" && prediction.focusedMatches != nil)
+                ? Array((prediction.focusedMatches ?? []).prefix(3))
                 : []
             self.indicator.show(label: prediction.displayLabel, quickPicks: quickPicks, anchorFrame: frame)
         }

@@ -127,6 +127,16 @@ struct SearchPalette: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
+            if let paid = paymentState(for: file.profile) {
+                let label = paid ? "Paid" : "Payment unclear"
+                let pillColor: Color = paid ? .green : .orange
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(pillColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(pillColor.opacity(0.14), in: Capsule(style: .continuous))
+            }
             if let attention {
                 let badgeColor: Color = attention == .needsAction ? .orange : .green
                 Text(attention.displayName)
@@ -148,6 +158,16 @@ struct SearchPalette: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { model.selection = file.id; model.open(reveal: false) }
+    }
+
+    /// Paid vs. payment-unclear for receipts, the one file family where that distinction
+    /// decides what the user does next (expense report vs. pay the bill). Computed on
+    /// every receipt today; `nil` for everything else.
+    private func paymentState(for profile: DocumentProfile?) -> Bool? {
+        guard let profile,
+              let probability = profile.paymentProbability,
+              profile.type == .receipt || profile.category == "receipts" else { return nil }
+        return probability >= 0.7
     }
 }
 

@@ -69,6 +69,9 @@ struct OnboardingView: View {
                 default:
                     Section {
                         OrganizingSetupControls(state: state)
+                        if state.isDownloadingModel, let preview = state.readyNowPreview, !preview.isEmpty {
+                            ReadyNowPreviewView(preview: preview)
+                        }
                     } footer: {
                         Group {
                             if state.isDownloadingModel {
@@ -88,7 +91,7 @@ struct OnboardingView: View {
                                 Keycaps(shortcut: state.search.shortcut)
                             } label: {
                                 Text("Search from any app")
-                                Text("After setup, press this shortcut to find a file. You can change it in Settings.")
+                                Text("Press this shortcut to find a file — it already works. You can change it in Settings.")
                             }
                         }
                     }
@@ -130,6 +133,7 @@ struct OnboardingView: View {
         .frame(width: 560, height: 580)
         .background(.background)
         .task { await state.watchPermissions() }
+        .task { await state.buildReadyNowPreviewIfNeeded() }
         .onChange(of: state.isAccessibilityTrusted) { wasTrusted, isTrusted in
             // The switch was just flipped in System Settings: bring the user back to see it confirmed.
             guard !wasTrusted, isTrusted, !NSApp.isActive else { return }

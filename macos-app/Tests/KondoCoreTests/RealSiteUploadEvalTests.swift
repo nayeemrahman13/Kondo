@@ -525,19 +525,9 @@ func realSiteUploadEvalLiveD1() async throws {
     let config = KondoConfig()
     let catalog = FileCatalog(root: dir)
 
-    let liveIDs: Set<String> = [
-        "state-dept-upload-your-photo",
-        "state-dept-upload-passport-photo-button",
-        "ashby-typesafe-autofill-multifield",
-        "ashby-aaru-generic-attach",
-        "linkedin-feed-chat-resume-request",
-        "linkedin-feed-chat-casual-abstain",
-        "gmail-sensitive-w2-abstain",
-        "chatgpt-generic-plus-abstain",
-    ]
-    let liveCases = realSiteCorpus.filter { liveIDs.contains($0.id) }
-
-    for testCase in liveCases {
+    // The whole corpus runs live, including the trap cases where tiers can disagree:
+    // that disagreement is exactly what the arbitration scorecard below measures.
+    for testCase in realSiteCorpus {
         let pred = await UploadPredictor.predict(
             context: testCase.context,
             watchDirectoryURL: dir,
@@ -561,4 +551,72 @@ func realSiteUploadEvalLiveD1() async throws {
         }
     }
     await engine.shutdown()
+}
+
+/// The arbitration artifact: per-case rules-only vs model-assisted outcomes against the
+/// expected labels. Decides with data whether any model call site can be replaced by
+/// rules, and guards against the model making the corpus worse overall.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["KONDO_TEST_SERVER"] != nil))
+func rulesVsModelArbitrationScorecard() async throws {
+    let binary = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["KONDO_TEST_SERVER"]))
+    let engine = LlamaServerEngine(
+        modelsDirectory: KondoPaths.modelsDirectory,
+        port: Int.random(in: 34000...38999),
+        idleTimeoutSeconds: 10,
+        binary: binary
+    )
+    let dir = try makeRealisticDownloadsFixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let config = KondoConfig()
+    let catalog = FileCatalog(root: dir)
+
+    var bothCorrect = 0
+    var rulesOnlyCorrect = 0
+    var modelOnlyCorrect = 0
+    var bothWrong = 0
+    var disagreements: [String] = []
+
+    for testCase in realSiteCorpus {
+        let rulesPred = await UploadPredictor.predict(
+            context: testCase.context, watchDirectoryURL: dir, config: config, catalog: catalog
+        )
+        let modelPred = await UploadPredictor.predict(
+            context: testCase.context, watchDirectoryURL: dir, config: config,
+            engine: engine, useModel: true, catalog: catalog
+        )
+        let rulesCorrect = rulesPred.categoryIds == testCase.expectedCategories
+        let modelCorrect = modelPred.categoryIds == testCase.expectedCategories
+        switch (rulesCorrect, modelCorrect) {
+        case (true, true): bothCorrect += 1
+        case (true, false):
+            rulesOnlyCorrect += 1
+            disagreements.append("\(testCase.id): rules right, model wrong (\(modelPred.categoryIds))")
+        case (false, true):
+            modelOnlyCorrect += 1
+            disagreements.append("\(testCase.id): rules wrong (\(rulesPred.categoryIds)), model right")
+        case (false, false):
+            bothWrong += 1
+            disagreements.append(
+                "\(testCase.id): both wrong (rules \(rulesPred.categoryIds), model \(modelPred.categoryIds), expected \(testCase.expectedCategories))"
+            )
+        }
+    }
+    await engine.shutdown()
+
+    let scorecard = """
+    Rules-vs-model arbitration over \(realSiteCorpus.count) cases: \
+    both correct \(bothCorrect), rules-only \(rulesOnlyCorrect), \
+    model-only \(modelOnlyCorrect), both wrong \(bothWrong). \
+    Disagreements: \(disagreements.isEmpty ? "none" : disagreements.joined(separator: " | "))
+    """
+    print(scorecard)
+
+    // The model is only kept on this path because it adds signal; if it ever scores
+    // below the rules on the corpus, that is the finding this harness exists to surface.
+    let rulesCorrectTotal = bothCorrect + rulesOnlyCorrect
+    let modelCorrectTotal = bothCorrect + modelOnlyCorrect
+    #expect(
+        modelCorrectTotal >= rulesCorrectTotal,
+        "model-assisted correctness (\(modelCorrectTotal)) fell below rules-only (\(rulesCorrectTotal)). \(scorecard)"
+    )
 }

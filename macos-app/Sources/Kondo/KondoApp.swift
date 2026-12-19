@@ -22,6 +22,9 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             state.startServices()
         } else {
             NSApp.setActivationPolicy(.regular)
+            // Search works with no model and no permissions, so the shortcut is
+            // live during onboarding instead of waiting for it to finish.
+            state.search.start()
             showOnboardingWindow()
         }
     }
@@ -147,8 +150,13 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func toggleSearch() {
-        if state.config.onboardingCompleted { state.search.toggle(state: state) }
-        else { showOnboardingWindow() }
+        // During onboarding the hotkey can already be live, so a registered
+        // shortcut opens search rather than bouncing back to the setup window.
+        if state.search.registered || state.config.onboardingCompleted {
+            state.search.toggle(state: state)
+        } else {
+            showOnboardingWindow()
+        }
     }
 
     // MARK: - Menu bar
@@ -184,6 +192,9 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         var reasons: [String] = []
         if state.modelInstallStalled { reasons.append("organizing is paused until setup finishes") }
         if state.uploadHelperNeedsAccessibility { reasons.append("the upload helper needs Accessibility access") }
+        if state.needsActionCount > 0 {
+            reasons.append("\(state.needsActionCount) \(state.needsActionCount == 1 ? "file needs" : "files need") action")
+        }
         return reasons
     }
 
@@ -227,6 +238,16 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             allow.image = warning
             menu.addItem(allow)
         }
+        if onboarded, state.needsActionCount > 0 {
+            let needing = state.needsActionCount
+            let actions = NSMenuItem(
+                title: needing == 1 ? "1 File Needs Action…" : "\(needing) Files Need Action…",
+                action: #selector(openActionsPane), keyEquivalent: ""
+            )
+            actions.target = self
+            actions.image = NSImage(systemSymbolName: "exclamationmark.circle", accessibilityDescription: nil)
+            menu.addItem(actions)
+        }
         if menu.numberOfItems > 0 { menu.addItem(.separator()) }
         let search = NSMenuItem(title: onboarded ? "Find a File…" : "Finish Setting Up Kondo…",
                                 action: #selector(toggleSearch), keyEquivalent: "")
@@ -253,6 +274,10 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc private func installModel() {
         state.installModel()
+    }
+
+    @objc private func openActionsPane() {
+        openSettings(pane: .actions)
     }
 
     @objc private func allowAccessibility() {
