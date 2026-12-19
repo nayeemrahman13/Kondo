@@ -175,8 +175,8 @@ public struct UploadContext: Codable, Equatable, Sendable {
     public var uploadDomain: String {
         let trimmed = pageURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        let parsed = URL(string: trimmed) ?? URL(string: "https://\(trimmed)")
-        return (parsed?.host ?? trimmed).lowercased()
+        let parsed = URL(string: trimmed.contains("://") ? trimmed : "https://\(trimmed)")
+        return (parsed?.host ?? "").lowercased()
     }
 
     /// True when the page URL is a curated job-application surface (ATS hosts, /careers, /apply).
@@ -191,7 +191,7 @@ public struct UploadContext: Codable, Equatable, Sendable {
     public var urlHintTokens: [String] {
         let trimmed = pageURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let parsed = URL(string: trimmed) ?? URL(string: "https://\(trimmed)")
+        let parsed = URL(string: trimmed.contains("://") ? trimmed : "https://\(trimmed)")
         let sourceParts: [String]
         if let parsed {
             sourceParts = [parsed.host ?? "", parsed.path]
@@ -354,102 +354,80 @@ public struct UploadPrediction: Codable, Equatable, Sendable {
     public enum FilterSuppression: String, Sendable, Equatable {
         /// No label to show or nothing matched locally.
         case noEvidence
-        /// The only trigger was incidental page chrome: a keyword in the URL, the window title,
-        /// or an extension list, and no matched file's name corroborates the context.
         case uncorroboratedContext
         /// A file that just arrived, plausibly the one being uploaded, would be hidden by the filter.
         case freshFileHidden
     }
 
-    /// Kondo stays out of the way (no AX writes, plain Finder behavior) unless the context
-    /// actually supports the filter. Trusted provenance: the clicked button or adjacent form
-    /// instructions, an explicit acceptable-documents requirement, a curated job-board URL,
-    /// or a model match at real confidence. Everything else — incidental URL words, window
-    /// titles, extension lists, low-confidence model output — must be corroborated by a
-    /// matched file whose name overlaps the context, or the panel is left untouched.
+    // Only a complete, unambiguous control label can authorize a panel write.
+    // Page keywords, prior selections and model scores may rank suggestions only.
+    private func explicitlyRequested(by context: UploadContext) -> Bool {
+        let label = context.buttonLabel.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .replacingOccurrences(of: #"^(upload|attach|select|choose|import|add) (?:your |a |an |my )?"#, with: "", options: .regularExpression)
+        let category: String
+        switch label {
+        case "resume", "resume/cv", "cv", "cv/resume", "curriculum vitae", "cover letter": category = "resumes"
+        case "photo", "photos", "passport photo", "profile photo", "profile picture", "headshot", "avatar", "image": category = "photos"
+        case "receipt", "receipts", "invoice", "bill": category = "receipts"
+        case "screenshot", "screenshots", "screen capture": category = "screenshots"
+        case "logo", "brand logo": category = "design_assets"
+        case "csv", "csv file": category = "data_datasets"
+        case "w2", "w-2": return evidenceOrigin == .button && categoryIds == ["finance_tax"] && documentTypes == [.w2]
+        case "proof of identity", "proof of address", "proof of income", "work authorization":
+            guard let requirement = DocumentRequirementParser.parse(from: label) else { return false }
+            return source == "requirement" && documentTypes == requirement.documentTypes
+        default: return false
+        }
+        return categoryIds == [category] && evidenceOrigin == .button
+    }
+
+    public func suggestions(context: UploadContext, recentUploadPaths: [String], catalog: [CatalogFile] = []) -> [MatchedFile] {
+        guard !context.buttonLabel.isEmpty, context.isGenericButtonLabel,
+              Set(categoryIds).isDisjoint(with: ["finance_tax", "dev_config"]) else { return [] }
+        let requested = UploadPredictor.hasMatchingRequest(context, categories: categoryIds)
+        guard requested || !recentUploadPaths.isEmpty else { return [] }
+        let candidates = matchedFiles.filter { requested || recentUploadPaths.contains($0.path) }
+        let safe = candidates.filter { match in
+            !match.tags.contains("Sensitive") && catalog.first { $0.id == match.path }?.profile?.sensitive != true
+        }
+        if !categoryIds.isEmpty { return Array(safe.prefix(3)) }
+        guard context.recentConversationTail.isEmpty, !context.isAmbiguousSurface else { return [] }
+        return recentUploadPaths.prefix(3).compactMap { path in
+            guard let file = catalog.first(where: { $0.id == path }), file.profile?.sensitive != true,
+                  !file.tags.contains("Sensitive"),
+                  !DocumentType.infer(fileName: file.name).contains(where: { $0.parentCategoryId == "finance_tax" }),
+                  context.allowedExtensions.isEmpty || context.allowedExtensions.contains(file.url.pathExtension.lowercased())
+            else { return nil }
+            return MatchedFile(path: path, name: file.name, tags: file.tags, modifiedTimestamp: file.modified.timeIntervalSince1970, matchScore: 0)
+        }
+    }
+
     public func filterSuppressionReason(
         context: UploadContext,
         config: KondoConfig,
         recentFiles: [MatchedFile] = []
     ) -> FilterSuppression? {
         guard !displayLabel.isEmpty, !matchedFiles.isEmpty else { return .noEvidence }
-        let originTrusted: Bool
-        switch source {
-        case "requirement":
-            originTrusted = true
-        case "d1-2B":
-            originTrusted = confidence >= 0.75
-        case "rule":
-            switch evidenceOrigin {
-            case .button, .nearby, .conversation:
-                originTrusted = true
-            case .url where context.isDedicatedJobSurface:
-                originTrusted = true
-            default:
-                originTrusted = false
-            }
-        default:
-            originTrusted = false
-        }
-        if !originTrusted && !hasContextCorroboration(context: context) {
-            return .uncorroboratedContext
-        }
-        if hidesPlausibleFreshFile(recentFiles: recentFiles) {
-            return .freshFileHidden
-        }
-        return nil
+        guard explicitlyRequested(by: context) else { return .uncorroboratedContext }
+        let strategy = proposedStrategy(context: context, config: config)
+        return hidesPlausibleFreshFile(recentFiles: recentFiles, strategy: strategy) ? .freshFileHidden : nil
     }
-
-    /// True when some matched file's name shares a term with the button, form text, conversation,
-    /// window title, or URL — evidence beyond a tag overlap alone.
-    private func hasContextCorroboration(context: UploadContext) -> Bool {
-        let urlTokens = Set(context.urlHintTokens)
-        let contextTerms = Set(
-            [
-                context.buttonLabel,
-                context.nearbyText,
-                context.recentConversationTail,
-                context.windowTitle,
-            ]
-            .joined(separator: " ")
-            .lowercased()
-            .split { !$0.isLetter && !$0.isNumber }
-            .map(String.init)
-        )
-        .filter { $0.count > 2 && !Self.corroborationStopwords.contains($0) }
-        return matchedFiles.contains { file in
-            let nameTerms = Set(
-                (file.name as NSString).deletingPathExtension
-                .lowercased()
-                .split { !$0.isLetter && !$0.isNumber }
-                .map(String.init)
-            )
-            return !urlTokens.intersection(nameTerms).isEmpty
-                || !contextTerms.intersection(nameTerms).isEmpty
-        }
-    }
-
-    private static let corroborationStopwords: Set<String> = [
-        "file", "files", "upload", "uploads", "choose", "select", "browse", "open", "add",
-        "send", "share", "insert", "attach", "attachment", "click", "here", "device",
-        "computer", "the", "your", "our", "and", "for", "from", "with", "this", "that",
-        "into", "document", "documents", "form", "forms", "pdf", "jpg", "jpeg", "png",
-        "image", "images", "photo", "photos", "picture", "pictures", "avatar", "resume",
-        "resumes", "cover", "letter", "receipt", "receipts", "invoice", "invoices",
-        "bill", "bills", "screenshot", "screenshots", "video", "videos", "audio",
-        "new", "page", "www", "com", "http", "https", "online", "account", "update",
-    ]
 
     /// A fresh file the filter would hide. Only a file the predicted category could plausibly
     /// claim blocks the filter: a just-downloaded installer or unrelated media recording
     /// doesn't guard a resume upload, and a filename that names a different category
     /// doesn't either. Generic names ("document 1.pdf", "IMG_0432.jpg") still block,
     /// because they could be exactly the file being uploaded.
-    private func hidesPlausibleFreshFile(recentFiles: [MatchedFile]) -> Bool {
-        let matchedPaths = Set(matchedFiles.map(\.path))
+    private func hidesPlausibleFreshFile(recentFiles: [MatchedFile], strategy: OpenPanelFilterStrategy) -> Bool {
         let cutoff = Date().timeIntervalSince1970 - 600
         return recentFiles.contains { file in
-            guard file.modifiedTimestamp >= cutoff, !matchedPaths.contains(file.path) else { return false }
+            guard file.modifiedTimestamp >= cutoff else { return false }
+            switch strategy {
+            case .categoryTag(let tag) where file.tags.contains(tag): return false
+            case .focusedFiles(let files) where files.contains(where: { $0.path == file.path }): return false
+            default: break
+            }
             let ext = (file.name as NSString).pathExtension.lowercased()
             if FileExtensionSets.installers.contains(ext) { return false }
             if FileExtensionSets.media.contains(ext), !categoryIds.contains("media_recordings") { return false }
@@ -458,10 +436,6 @@ public struct UploadPrediction: Codable, Equatable, Sendable {
         }
     }
 
-    /// Chooses the broadest Open Panel filter consistent with positive evidence:
-    /// narrows to specific filenames only for a clear context winner (`focusedMatches`), strict sensitive KYC bundles,
-    /// payment proof, explicit extension constraints, folders mode, or untagged-only matches; otherwise uses the category tag.
-    /// Returns `nil` whenever `filterSuppressionReason` says the context can't support a filter.
     public func openPanelFilterStrategy(
         context: UploadContext,
         config: KondoConfig,
@@ -470,22 +444,17 @@ public struct UploadPrediction: Codable, Equatable, Sendable {
         guard filterSuppressionReason(context: context, config: config, recentFiles: recentFiles) == nil else {
             return nil
         }
-        if let focused = focusedMatches {
-            return .focusedFiles(focused)
-        }
-        let isSensitiveSubtype = !documentTypes.isEmpty && documentTypes.contains {
-            ["finance_tax", "dev_config"].contains($0.parentCategoryId)
-        }
-        let isPaymentProof = source == "d1-2B" && displayLabel == "Proof of payment"
-        let effectiveExtensions = context.allowedExtensions.isEmpty
-            ? UploadContext.requiredExtensions(in: context.buttonLabel + "\n" + context.nearbyText)
-            : context.allowedExtensions
-        let hasExtensionConstraint = !effectiveExtensions.isEmpty
+        return proposedStrategy(context: context, config: config)
+    }
+
+    private func proposedStrategy(context: UploadContext, config: KondoConfig) -> OpenPanelFilterStrategy {
+        let strictTypes = source == "requirement" || documentTypes.contains { $0.parentCategoryId == "finance_tax" }
+        let hasExtensionConstraint = !context.allowedExtensions.isEmpty
         let isFoldersMode = config.mode == .folders
         let noTaggedMatches = tags.isEmpty || matchedFiles.allSatisfy { file in
             !file.tags.contains(where: tags.contains)
         }
-        if isSensitiveSubtype || isPaymentProof || hasExtensionConstraint || isFoldersMode || noTaggedMatches {
+        if strictTypes || hasExtensionConstraint || isFoldersMode || noTaggedMatches {
             return .focusedFiles(matchedFiles)
         }
         if let firstTag = tags.first {
@@ -616,6 +585,7 @@ public enum UploadPredictor {
     ) async -> UploadPrediction {
         let start = CFAbsoluteTimeGetCurrent()
         var context = context
+        context.buttonLabel = context.buttonLabel.folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
         let sanitizedNearby = sanitizeNearbyText(context.nearbyText, genericButton: context.isGenericButtonLabel)
         if context.allowedExtensions.isEmpty {
             context.allowedExtensions = UploadContext.requiredExtensions(in: context.buttonLabel + "\n" + sanitizedNearby)
@@ -669,11 +639,8 @@ public enum UploadPredictor {
             }
         }
 
-        // 0.5 Without an engine, a clicked button that names a category filters instantly
-        // instead of showing nothing while a model the user doesn't have yet loads. With
-        // the model available the button match still acts as a veto downstream, but the
-        // model may refine within the category (payment proof, document type), so it runs.
-        if engine == nil || !useModel {
+        // Let payment requests refine to paid receipts. Other explicit buttons can skip interpretation.
+        if engine == nil || !useModel || tier0?.categoryIds != ["receipts"] {
             if let tier0, tier0.origin == .button, !tier0.categoryIds.isEmpty {
                 let tags = tier0.categoryIds.map { config.category(for: $0).displayName }
                 let matched = await retrieve(tags: tags)
@@ -700,7 +667,7 @@ public enum UploadPredictor {
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
 
-            if let requirement = DocumentRequirementParser.parse(from: combinedContextText) {
+            if let requirement = DocumentRequirementParser.parse(from: context.buttonLabel) ?? DocumentRequirementParser.parse(from: combinedContextText) {
                 let parentIds = Array(NSOrderedSet(array: requirement.documentTypes.map(\.parentCategoryId))) as? [String] ?? []
                 let parentTags = parentIds.map { config.category(for: $0).displayName }
                 let nonSensitiveTags = parentIds
@@ -1024,6 +991,11 @@ public enum UploadPredictor {
             return resolved
         }
         return []
+    }
+
+    fileprivate static func hasMatchingRequest(_ context: UploadContext, categories: [String]) -> Bool {
+        !categories.isEmpty && matchConversationRequest(in: context.recentConversationTail,
+            validIds: Set(KondoConfig().categories.map(\.id))) == categories
     }
 
     private static func predictTier0(

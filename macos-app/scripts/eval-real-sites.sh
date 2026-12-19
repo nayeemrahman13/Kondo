@@ -25,5 +25,5 @@ if [[ "${LIVE}" == "true" ]]; then
         exit 1
     fi
     echo "==> Running live d1-2B real-site upload eval via ${SERVER_BIN}..."
-    KONDO_TEST_SERVER="${SERVER_BIN}" swift test --filter realSiteUploadEvalLiveD1
+    KONDO_TEST_SERVER="${SERVER_BIN}" swift test --filter 'realSiteUploadEvalLiveD1|rulesVsModelArbitrationScorecard'
 fi

@@ -134,7 +134,7 @@ struct SettingsView: View {
             } header: {
                 Text("Upload helper")
             } footer: {
-                Text("For example, when a website asks for a résumé, Kondo can show just your résumés. Choose Clear to see all files again.")
+                Text("Kondo filters when the button names a file type, like “Upload résumé.” Generic buttons leave the list alone. Chat requests and files previously chosen on this site can appear as suggestions. Choose Clear to see all files again.")
                     .formFooterStyle()
             }
             if state.config.uploadFilteringEnabled && state.isAccessibilityTrusted {

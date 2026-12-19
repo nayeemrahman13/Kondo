@@ -147,7 +147,7 @@ struct FilterIndicatorView: View {
             KondoIcon(size: 18)
 
             (
-                Text("Showing ")
+                Text(quickPicks.isEmpty ? "Showing " : "Suggested ")
                     .foregroundStyle(.secondary)
                 + Text(label)
                     .foregroundStyle(.primary)
@@ -161,7 +161,7 @@ struct FilterIndicatorView: View {
                 .frame(width: 1, height: 12)
 
             Button(action: onClear) {
-                Text("Clear")
+                Text(quickPicks.isEmpty ? "Clear" : "Dismiss")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(isClearHovered ? .primary : .secondary)
                     .padding(.horizontal, 7)
@@ -172,11 +172,11 @@ struct FilterIndicatorView: View {
                     )
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Clear filter and show all files")
+            .accessibilityLabel(quickPicks.isEmpty ? "Clear filter and show all files" : "Dismiss suggestions")
             .onHover { hovering in
                 isClearHovered = hovering
             }
-            .help("Show all files")
+            .help(quickPicks.isEmpty ? "Show all files" : "Dismiss suggestions")
         }
     }
 

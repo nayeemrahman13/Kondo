@@ -24,10 +24,8 @@ import Testing
     #expect(pred.openPanelFilterStrategy(context: ctx, config: config) == nil)
 }
 
-@Test func weakOriginStillFiltersWhenFilenameCorroborates() {
+@Test func filenameCannotAuthorizeFiltering() {
     let config = KondoConfig()
-    // Same weak origin (URL), but a matched file's name carries the same tokens as the URL:
-    // the context is corroborated by something on disk, so the filter may apply.
     let pred = UploadPrediction(
         categoryIds: ["receipts"],
         tags: ["Receipts & Bills"],
@@ -40,14 +38,12 @@ import Testing
         evidenceOrigin: .url
     )
     let ctx = UploadContext(pageURL: "https://secure.acme.com/portal/invoice")
-    #expect(pred.filterSuppressionReason(context: ctx, config: config) == nil)
-    #expect(pred.openPanelFilterStrategy(context: ctx, config: config) == .categoryTag("Receipts & Bills"))
+    #expect(pred.filterSuppressionReason(context: ctx, config: config) == .uncorroboratedContext)
+    #expect(pred.openPanelFilterStrategy(context: ctx, config: config) == nil)
 }
 
-@Test func dedicatedJobBoardURLOriginIsTrusted() {
+@Test func dedicatedJobBoardURLCannotAuthorizeFiltering() {
     let config = KondoConfig()
-    // Curated ATS hosts are an allowlist, not incidental keywords: a category match from
-    // them is trusted even without filename corroboration.
     let pred = UploadPrediction(
         categoryIds: ["resumes"],
         tags: ["Resumes"],
@@ -60,8 +56,8 @@ import Testing
         evidenceOrigin: .url
     )
     let ctx = UploadContext(buttonLabel: "Attach", pageURL: "https://www.linkedin.com/jobs/view/398471/")
-    #expect(pred.filterSuppressionReason(context: ctx, config: config) == nil)
-    #expect(pred.openPanelFilterStrategy(context: ctx, config: config) == .categoryTag("Resumes"))
+    #expect(pred.filterSuppressionReason(context: ctx, config: config) == .uncorroboratedContext)
+    #expect(pred.openPanelFilterStrategy(context: ctx, config: config) == nil)
 }
 
 @Test func lowConfidenceModelOutputNeedsCorroboration() {
@@ -169,8 +165,8 @@ import Testing
     // The untagged fresh file is retrieved through its filename, so the filter no longer
     // hides the most likely upload target.
     #expect(names.contains("Jane_Resume_Final.pdf"))
-    // And because it is in the matched set, the fresh-file valve does not fire.
-    #expect(pred.filterSuppressionReason(context: ctx, config: KondoConfig()) == nil)
+    #expect(pred.openPanelFilterStrategy(context: ctx, config: KondoConfig()) == nil)
+    #expect(!pred.suggestions(context: ctx, recentUploadPaths: []).isEmpty)
 }
 
 @Test func recentlyConfirmedUploadRanksFirst() async throws {
@@ -255,4 +251,33 @@ import Testing
         url: duplicate.url, reason: .duplicate, confidence: 1.0, usefulness: 0
     ))
     #expect(proposal.replacementURL == nil)
+}
+
+@Test func rankingAndHistoryCannotHideFreshFiles() {
+    let old = MatchedFile(path: "/old", name: "Old.pdf", tags: ["Resumes"], modifiedTimestamp: 1, matchScore: 12)
+    let new = MatchedFile(path: "/new", name: "Resume.pdf", tags: [], modifiedTimestamp: Date().timeIntervalSince1970, matchScore: 4)
+    let pred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], confidence: 1, source: "rule",
+                                matchedFiles: [old, new], evidenceOrigin: .button)
+    let ctx = UploadContext(buttonLabel: "Upload Resume")
+    #expect(pred.openPanelFilterStrategy(context: ctx, config: KondoConfig(), recentFiles: [new]) == nil)
+    let generic = UploadContext(buttonLabel: "Attach")
+    #expect(pred.openPanelFilterStrategy(context: generic, config: KondoConfig()) == nil)
+    #expect(pred.suggestions(context: generic, recentUploadPaths: [old.path]) == [old])
+    #expect(pred.suggestions(context: generic, recentUploadPaths: []).isEmpty)
+}
+
+@Test func misleadingContextsNeverAuthorizeWrites() {
+    let file = MatchedFile(path: "/resume", name: "Acme_Resume.pdf", tags: ["Resumes"], modifiedTimestamp: 1, matchScore: 9)
+    let labels = ["", "Attach", "Choose File", "Upload", "Browse", "Select file", "Open", "Import", "Share",
+                  "Upload documents", "Resume or invoice", "Upload resume and cover letter", "Don't upload resume",
+                  "Upload resume or portfolio", "Resume upload help", "Careers", "Apply", "File", "Save", "Attach files"]
+    for origin in [EvidenceOrigin.model, .button, .nearby, .window, .url, .extensions, .conversation] {
+        let pred = UploadPrediction(categoryIds: ["resumes"], tags: ["Resumes"], confidence: 1,
+                                    source: origin == .model ? "d1-2B" : "rule", matchedFiles: [file], evidenceOrigin: origin)
+        for label in labels {
+            let context = UploadContext(buttonLabel: label, windowTitle: "Acme Careers", nearbyText: "Upload Resume",
+                                        pageURL: "https://jobs.ashbyhq.com/acme", allowedExtensions: ["pdf"])
+            #expect(pred.openPanelFilterStrategy(context: context, config: KondoConfig()) == nil)
+        }
+    }
 }

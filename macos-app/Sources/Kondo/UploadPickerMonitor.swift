@@ -310,11 +310,7 @@ private func findOpenPanelInApp(
     if let focused = axAttributeElement(appEl, kAXFocusedWindowAttribute) {
         roots.append(focused)
     }
-    for win in axAttributeChildren(appEl, kAXWindowsAttribute) {
-        if !roots.contains(where: { CFEqual($0, win) }) {
-            roots.append(win)
-        }
-    }
+
 
     for root in roots {
         let candidates = [root] + axAttributeChildren(root)
@@ -337,7 +333,7 @@ private func findOpenPanel(
     guard allowXPCFallback else { return nil }
     for running in NSWorkspace.shared.runningApplications {
         let bid = (running.bundleIdentifier ?? "").lowercased()
-        if bid.contains("openandsavepanelservice") {
+        if bid.contains("openandsavepanelservice"), axAttributeBool(AXUIElementCreateApplication(running.processIdentifier), kAXFrontmostAttribute) {
             if let xpcPanel = findOpenPanelInApp(running, isXPCService: true) {
                 return xpcPanel
             }
@@ -370,7 +366,7 @@ private func captureClickSnapshot(at screenPoint: CGPoint) -> (snapshot: ClickSn
        let hit {
         let interactiveRoles: Set<String> = [kAXButtonRole, "AXMenuItem", "AXLink", "AXPopUpButton"]
         clickedControl = hit
-        buttonLabel = axLabel(for: hit) ?? ""
+
 
         // Walk up up to 3 hops to locate the nearest interactive control if the click hit an icon/span inside a button.
         var probe: AXUIElement? = hit
@@ -379,14 +375,11 @@ private func captureClickSnapshot(at screenPoint: CGPoint) -> (snapshot: ClickSn
             let role = axAttributeString(el, kAXRoleAttribute) ?? ""
             if interactiveRoles.contains(role) {
                 clickedControl = el
-                if let lbl = axLabel(for: el) {
-                    buttonLabel = lbl
-                }
+                buttonLabel = axAttributeString(el, kAXTitleAttribute)
+                    ?? axAttributeString(el, kAXDescriptionAttribute) ?? ""
                 break
             }
-            if buttonLabel.isEmpty, let lbl = axLabel(for: el) {
-                buttonLabel = lbl
-            }
+
             guard let parent = axAttributeElement(el, kAXParentAttribute) else { break }
             let pRole = axAttributeString(parent, kAXRoleAttribute) ?? ""
             if pRole == "AXWebArea" || pRole == kAXWindowRole || pRole == kAXApplicationRole {
@@ -691,7 +684,7 @@ private func selectSearchScopeButton(in panel: AXUIElement, folderName: String) 
 
 @discardableResult
 private func selectSidebarLabel(in panel: AXUIElement, candidateLabels: [String]) -> Bool {
-    let targets = candidateLabels.flatMap { ["Downloads - \($0)", $0] }
+    let targets = candidateLabels
     let nodes = collectTree(panel, maxDepth: 9, maxNodes: 380)
     for node in nodes {
         let role = axAttributeString(node, kAXRoleAttribute) ?? ""
@@ -715,6 +708,9 @@ private func selectSidebarLabel(in panel: AXUIElement, candidateLabels: [String]
                     }
                 }
             }
+            guard let container = axAttributeElement(targetRow, kAXParentAttribute),
+                  axAttributeString(container, kAXSubroleAttribute) == "AXSourceList"
+                    || axAttributeString(container, "AXIdentifier")?.lowercased().contains("sidebar") == true else { continue }
             if AXUIElementSetAttributeValue(targetRow, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success {
                 AXUIElementPerformAction(targetRow, kAXPressAction as CFString)
                 return true
@@ -834,7 +830,7 @@ final class FilterIndicatorController {
             },
             onClear: { [weak self] in
                 self?.hide()
-                self?.onClearRequested?()
+                if quickPicks.isEmpty { self?.onClearRequested?() }
             },
             onHoverChanged: { [weak self] hovering in
                 guard let self else { return }
@@ -1010,10 +1006,16 @@ final class UploadPickerMonitor {
             let loc = NSEvent.mouseLocation
             Task { @MainActor [weak self] in
                 guard let self, self.configProvider().uploadFilteringEnabled, AccessibilityTools.isTrusted() else { return }
+                let point = CGPoint(x: loc.x, y: (NSScreen.screens.first?.frame.height ?? 0) - loc.y)
+                if self.activePanel.flatMap(axFrame)?.contains(point) == true {
+                    self.retrieval?.cancel()
+                }
+                self.lastClick = nil
+                self.lastClickElement = nil
                 if let captured = captureClickSnapshot(at: loc) {
                     self.lastClick = captured.snapshot
                     self.lastClickElement = captured.hitElement
-                    self.trackPanelSelection(clickLoc: loc, hit: captured.hitElement)
+                    self.trackPanelSelection(clickLoc: point, hit: captured.hitElement)
                 }
             }
         }
@@ -1098,10 +1100,11 @@ final class UploadPickerMonitor {
     /// Selected row names from an open panel's file outline, or nil when none can be read.
     private func selectedFilenames(in panel: AXUIElement) -> [String]? {
         let nodes = collectTree(panel, maxDepth: 7, maxNodes: 220)
-        guard let outline = nodes.first(where: {
-            (axAttributeString($0, kAXRoleAttribute) ?? "") == kAXOutlineRole
-        }) else { return nil }
-        let rows = axAttributeChildren(outline, kAXSelectedChildrenAttribute)
+        let rows = nodes.filter {
+            axAttributeString($0, kAXRoleAttribute) == kAXOutlineRole &&
+            axAttributeString($0, kAXSubroleAttribute) != "AXSourceList" &&
+            axAttributeString($0, "AXIdentifier")?.lowercased().contains("sidebar") != true
+        }.flatMap { axAttributeChildren($0, "AXSelectedRows") }
         guard !rows.isEmpty else { return nil }
         return rows.compactMap { row in
             if let value = axAttributeString(row, kAXValueAttribute) { return value }
@@ -1115,19 +1118,15 @@ final class UploadPickerMonitor {
         }
     }
 
-    /// Files that arrived within the last 10 minutes, newest first, for the fresh-file valve.
-    private static func freshFileSnapshots(from catalog: FileCatalog) async -> [MatchedFile] {
+    private static func freshFileSnapshots(from files: [CatalogFile]) -> [MatchedFile] {
         let cutoff = Date().timeIntervalSince1970 - 600
-        return await catalog.snapshot()
-            .filter { $0.modified.timeIntervalSince1970 >= cutoff }
-            .sorted { $0.modified > $1.modified }
-            .prefix(20)
+        return files.filter { max($0.modified, $0.added).timeIntervalSince1970 >= cutoff }
             .map { file in
                 MatchedFile(
                     path: file.id,
                     name: file.name,
                     tags: file.tags,
-                    modifiedTimestamp: file.modified.timeIntervalSince1970,
+                    modifiedTimestamp: max(file.modified, file.added).timeIntervalSince1970,
                     matchScore: 0
                 )
             }
@@ -1188,7 +1187,8 @@ final class UploadPickerMonitor {
 
         let frame = axFrame(found.panel)
         let snapshot: ClickSnapshot
-        if let click = savedClick {
+        if let click = savedClick, Date().timeIntervalSince(click.timestamp) < 1.5,
+           !isPanelService || click.pid == lastNonPanelApp?.processIdentifier {
             snapshot = click
         } else {
             let fallbackApp = isPanelService ? (lastNonPanelApp ?? front) : front
@@ -1262,7 +1262,7 @@ final class UploadPickerMonitor {
                 watchDirectoryURL: watchURL,
                 config: config,
                 engine: engine,
-                useModel: engine != nil,
+                useModel: engine != nil && ctx.isGenericButtonLabel,
                 catalog: catalog,
                 recentUploadPaths: recentUploads
             )
@@ -1276,7 +1276,11 @@ final class UploadPickerMonitor {
             let originDesc = prediction.evidenceOrigin?.rawValue ?? "none"
 
             guard AccessibilityTools.isTrusted() else { return }
-            let recentFiles = await Self.freshFileSnapshots(from: catalog)
+            let files = await catalog.snapshot()
+            let recentFiles = Self.freshFileSnapshots(from: files)
+            guard !Task.isCancelled, self.isRunning, self.handledPanelHash == panelHash,
+                  self.configProvider().uploadFilteringEnabled,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == self.ownerPID else { return }
             let suppression = prediction.filterSuppressionReason(
                 context: ctx, config: config, recentFiles: recentFiles
             )
@@ -1289,9 +1293,20 @@ final class UploadPickerMonitor {
                 Self.logger.info(
                     "OpenPanel decision source=\(prediction.source, privacy: .public) origin=\(originDesc, privacy: .public) categories=\(cats, privacy: .public) confidence=\(conf, privacy: .public) matches=\(prediction.matchedFiles.count, privacy: .public) suppressed=\(suppression?.rawValue ?? "none", privacy: .public) strategy=none applied=none"
                 )
+                let picks = prediction.suggestions(context: ctx, recentUploadPaths: recentUploads, catalog: files)
+                if !picks.isEmpty {
+                    self.indicator.show(label: prediction.displayLabel.isEmpty ? "previous files" : prediction.displayLabel, quickPicks: picks, anchorFrame: frame)
+                }
                 return
             }
 
+            let elapsed = Date().timeIntervalSince(snapshot.timestamp)
+            guard elapsed < 2,
+                  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > elapsed,
+                  !collectTree(panel, maxDepth: 7, maxNodes: 260).contains(where: {
+                      axAttributeString($0, kAXSubroleAttribute) == kAXSearchFieldSubrole &&
+                      !(axAttributeString($0, kAXValueAttribute) ?? "").isEmpty
+                  }) else { return }
             var appliedMode: AppliedFilterMode?
             let scopeFiles: [MatchedFile]
             let strategyDesc: String
@@ -1319,14 +1334,14 @@ final class UploadPickerMonitor {
             case .categoryTag(let firstTag):
                 strategyDesc = "tag"
                 scopeFiles = prediction.matchedFiles
-                if selectSidebarLabel(in: panel, candidateLabels: prediction.tags) {
+                if config.captureDirectoryURLs.count == 1, selectSidebarLabel(in: panel, candidateLabels: ["Downloads - \(firstTag)"]) {
                     appliedMode = .sidebar
                 } else if autoSearch, populateSearchField(in: panel, tag: firstTag) {
                     appliedMode = .searchField
                 }
             }
 
-            if appliedMode == .searchField,
+            if appliedMode == .searchField, config.captureDirectoryURLs.count == 1,
                let commonRoot = UploadPrediction.singleContainingRoot(for: scopeFiles, roots: config.captureDirectoryURLs) {
                 try? await Task.sleep(for: .milliseconds(150))
                 if !Task.isCancelled, self.isRunning, self.handledPanelHash == panelHash, let livePanel = self.activePanel {
@@ -1334,6 +1349,7 @@ final class UploadPickerMonitor {
                 }
             }
 
+            guard self.handledPanelHash == panelHash, self.isRunning else { return }
             let appliedDesc = appliedMode?.logName ?? "none"
             let focusedCount = prediction.focusedMatches?.count ?? 0
             Self.logger.info(
@@ -1344,16 +1360,12 @@ final class UploadPickerMonitor {
             guard let appliedMode else { return }
             self.activeFilterMode = appliedMode
             self.onPrediction?(prediction)
-            // Chips only for a clear context winner; a loose tag overlap is not a confident pick.
-            let quickPicks = (strategyDesc == "tag" && prediction.focusedMatches != nil)
-                ? Array((prediction.focusedMatches ?? []).prefix(3))
-                : []
-            self.indicator.show(label: prediction.displayLabel, quickPicks: quickPicks, anchorFrame: frame)
+            self.indicator.show(label: prediction.displayLabel, anchorFrame: frame)
         }
     }
 
     private static func buildSearchQuery(for files: [MatchedFile]) -> String {
-        let matchedNames = files.prefix(4).map { file -> String in
+        let matchedNames = files.map { file -> String in
             let safeName = file.name.replacingOccurrences(of: "\"", with: " ")
             return "\"\(safeName)\""
         }

@@ -10,6 +10,7 @@ public struct CatalogFile: Identifiable, Sendable, Equatable {
     public let tags: [String]
     public let keywords: [String]
     public let modified: Date
+    public let added: Date
     public var id: String { url.path }
     public var name: String { url.lastPathComponent }
     public var revisionKey: String { revision.key }
@@ -17,12 +18,13 @@ public struct CatalogFile: Identifiable, Sendable, Equatable {
     init?(_ url: URL) {
         guard !FileExtensionSets.temporary.contains(url.pathExtension.lowercased()),
               let values = try? url.resourceValues(forKeys: [
-                .isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .contentModificationDateKey
+                .isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .contentModificationDateKey, .addedToDirectoryDateKey
               ]), values.isRegularFile == true, values.isSymbolicLink == false,
               values.isHidden != true else { return nil }
         guard let revision = DocumentRevision(url) else { return nil }
         self.revision = revision
         self.url = url
+        added = values.addedToDirectoryDate ?? .distantPast
         modified = values.contentModificationDate ?? .distantPast
         tags = FinderTags.readTagNames(at: url)
         keywords = SpotlightKeywords.readKeywords(at: url)

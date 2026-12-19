@@ -643,8 +643,8 @@ final class AppState {
         // Panel rows can append extra columns after a tab; the file name comes first.
         let name = fileName.components(separatedBy: "\t").first ?? fileName
         let files = await catalog.snapshot()
-        guard let file = files.first(where: { $0.name == name })
-            ?? files.first(where: { $0.name.hasPrefix(name) }) else { return }
+        let matches = files.filter { $0.name == name }
+        guard matches.count == 1, let file = matches.first else { return }
         try? await ledger.recordUpload(path: file.id, domain: domain)
         Self.logger.info("Remembered confirmed upload for \(domain, privacy: .private(mask: .hash))")
     }
