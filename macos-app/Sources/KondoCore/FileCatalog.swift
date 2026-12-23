@@ -204,21 +204,25 @@ public actor FileCatalog {
     public func indexMissingSemanticEmbeddings(config: KondoConfig, limit: Int? = nil) async -> Int {
         guard let semanticEmbedder, semanticEmbedder.isModelReady else { return 0 }
         if !loaded { rebuild() }
+        let currentGeneration = generation
         var completed = 0
         for file in entries.values.sorted(by: { $0.modified > $1.modified }) {
             if Task.isCancelled { break }
             if let limit, completed >= limit { break }
             index.restore(file.revision)
-            guard let saved = index.profiles[file.revision],
+            guard generation == currentGeneration,
+                  let saved = index.profiles[file.revision],
                   saved.semanticEmbedding == nil,
                   saved.allowsSemanticEmbedding,
                   DocumentRevision(file.url) == file.revision else { continue }
             let evidence = await Self.extract(file.url, config: config)
+            guard generation == currentGeneration else { break }
             do {
                 let embedding = try await semanticEmbedder.embedDocument(
                     fileName: evidence.fileName,
                     text: evidence.textPreview
                 )
+                guard generation == currentGeneration else { break }
                 var updated = saved
                 updated.storeSemanticEmbedding(embedding)
                 do {
@@ -239,6 +243,7 @@ public actor FileCatalog {
 
     func classify(url: URL, revision: DocumentRevision, evidence: ExtractedEvidence,
                   config: KondoConfig, engine: any DecisionEngine) async throws -> SystemOneResponse {
+        let currentGeneration = generation
         let hash = Self.contentHash(evidence)
         index.restore(revision)
         if let saved = index.profiles[revision], saved.contentHash == hash {
@@ -251,6 +256,7 @@ public actor FileCatalog {
                     )
                     var updated = saved
                     updated.storeSemanticEmbedding(embedding)
+                    guard generation == currentGeneration else { throw CancellationError() }
                     do { try index.store(updated, revision: revision) }
                     catch { index.profiles[revision] = updated }
                 } catch is CancellationError {
@@ -262,7 +268,6 @@ public actor FileCatalog {
             return saved.response
         }
         if let task = pending[revision] { return try await task.value }
-        let currentGeneration = generation
         let task = Task {
             let response = try await FileOrganizer.classify(evidence, config: config, engine: engine)
             try Task.checkCancellation()
@@ -282,6 +287,8 @@ public actor FileCatalog {
                     Self.logger.warning("Semantic indexing skipped for \(evidence.fileName, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 }
             }
+            try Task.checkCancellation()
+            guard generation == currentGeneration, DocumentRevision(url) == revision else { throw CancellationError() }
             do { try index.store(profile, revision: revision) }
             catch {
                 index.profiles[revision] = profile
