@@ -212,18 +212,16 @@ public actor FileCatalog {
             index.restore(file.revision)
             guard generation == currentGeneration,
                   let saved = index.profiles[file.revision],
-                  saved.semanticEmbedding == nil,
                   saved.allowsSemanticEmbedding,
                   DocumentRevision(file.url) == file.revision else { continue }
+            let needsSemanticEmbedding = saved.semanticEmbedding == nil
+                || saved.semanticEmbeddingFileNameDigest != DocumentProfile.fileNameDigest(file.name)
+            guard needsSemanticEmbedding else { continue }
+            // Skip inaccessible files so a later backfill can retry instead of keeping
+            // a degraded filename-only vector; renames do need a fresh title embedding.
+            guard FileManager.default.isReadableFile(atPath: file.url.path) else { continue }
             let evidence = await Self.extract(file.url, config: config)
             guard generation == currentGeneration else { break }
-            // Renames change the saved evidence hash, but an unreadable file must not
-            // turn a rich profile into a permanent filename-only vector.
-            let extractionMatchesProfile = Self.contentHash(evidence) == saved.contentHash
-            let extractionHasEvidence = !evidence.textPreview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || evidence.imageDataURL != nil
-            let fileIsReadable = FileManager.default.isReadableFile(atPath: file.url.path)
-            guard extractionMatchesProfile || extractionHasEvidence || fileIsReadable else { continue }
             do {
                 let embedding = try await semanticEmbedder.embedDocument(
                     fileName: evidence.fileName,
@@ -231,7 +229,7 @@ public actor FileCatalog {
                 )
                 guard generation == currentGeneration else { break }
                 var updated = saved
-                updated.storeSemanticEmbedding(embedding)
+                updated.storeSemanticEmbedding(embedding, fileName: evidence.fileName)
                 do {
                     try index.store(updated, revision: file.revision)
                 } catch {
@@ -262,7 +260,7 @@ public actor FileCatalog {
                         text: evidence.textPreview
                     )
                     var updated = saved
-                    updated.storeSemanticEmbedding(embedding)
+                    updated.storeSemanticEmbedding(embedding, fileName: evidence.fileName)
                     guard generation == currentGeneration else { throw CancellationError() }
                     do { try index.store(updated, revision: revision) }
                     catch { index.profiles[revision] = updated }
@@ -287,7 +285,7 @@ public actor FileCatalog {
                         fileName: evidence.fileName,
                         text: evidence.textPreview
                     )
-                    profile.storeSemanticEmbedding(embedding)
+                    profile.storeSemanticEmbedding(embedding, fileName: evidence.fileName)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {

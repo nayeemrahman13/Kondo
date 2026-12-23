@@ -137,6 +137,44 @@ private struct SemanticIndexModel: DecisionEngine {
     #expect(await embedder.documentInputs.count == 1)
 }
 
+@Test func semanticBackfillRefreshesFilenameOnlyVectorWhenExtensionReturns() async throws {
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = base.appendingPathComponent("Downloads")
+    let cache = base.appendingPathComponent("cache")
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: base) }
+    try Data("Cedar public receipt".utf8).write(to: root.appendingPathComponent("public.txt"))
+
+    let engine = SemanticIndexModel()
+    let config = KondoConfig()
+    let firstCatalog = FileCatalog(root: root, cacheDirectory: cache)
+    for file in await firstCatalog.snapshot() {
+        try await firstCatalog.indexFile(file, config: config, engine: engine)
+    }
+    try fm.moveItem(
+        at: root.appendingPathComponent("public.txt"),
+        to: root.appendingPathComponent("public")
+    )
+
+    let embedder = EmbeddingStub()
+    let extensionless = FileCatalog(root: root, cacheDirectory: cache, semanticEmbedder: embedder)
+    #expect(await extensionless.indexMissingSemanticEmbeddings(config: config) == 1)
+    var inputs = await embedder.documentInputs
+    #expect(inputs.count == 1)
+    #expect(inputs[0].contains("Cedar public receipt") == false)
+
+    try fm.moveItem(
+        at: root.appendingPathComponent("public"),
+        to: root.appendingPathComponent("public.txt")
+    )
+    let restored = FileCatalog(root: root, cacheDirectory: cache, semanticEmbedder: embedder)
+    #expect(await restored.indexMissingSemanticEmbeddings(config: config) == 1)
+    inputs = await embedder.documentInputs
+    #expect(inputs.count == 2)
+    #expect(inputs[1].contains("Cedar public receipt"))
+}
+
 @Test func semanticBackfillRetriesWhenReadAccessReturns() async throws {
     let fm = FileManager.default
     let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)

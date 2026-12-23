@@ -25,6 +25,7 @@ public struct DocumentProfile: Codable, Sendable, Equatable {
     let contentHash: Data
     private let terms: Set<UInt64>
     public private(set) var semanticEmbedding: [Float]?
+    public private(set) var semanticEmbeddingFileNameDigest: UInt64?
 
     // No raw OCR, thumbnails, filenames, extracted identifiers or query history.
     // Meaning vectors are still derived content, so sensitive and dev-config files
@@ -64,16 +65,20 @@ public struct DocumentProfile: Codable, Sendable, Equatable {
         contentHash = try container.decode(Data.self, forKey: .contentHash)
         terms = try container.decode(Set<UInt64>.self, forKey: .terms)
         semanticEmbedding = try container.decodeIfPresent([Float].self, forKey: .semanticEmbedding)
+        semanticEmbeddingFileNameDigest = try container.decodeIfPresent(UInt64.self, forKey: .semanticEmbeddingFileNameDigest)
     }
 
     var allowsSemanticEmbedding: Bool {
         !sensitive && category != "dev_config"
     }
 
-    mutating func storeSemanticEmbedding(_ embedding: [Float]) {
+    mutating func storeSemanticEmbedding(_ embedding: [Float], fileName: String) {
         guard allowsSemanticEmbedding, embedding.count == SemanticSearch.embeddingDimensions else { return }
         semanticEmbedding = embedding
+        semanticEmbeddingFileNameDigest = Self.fileNameDigest(fileName)
     }
+
+    static func fileNameDigest(_ fileName: String) -> UInt64 { digest(fileName) }
 
     private static func words(_ text: String) -> [String] {
         let normalized = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
