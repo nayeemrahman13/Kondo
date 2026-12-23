@@ -222,7 +222,8 @@ public actor FileCatalog {
             let extractionMatchesProfile = Self.contentHash(evidence) == saved.contentHash
             let extractionHasEvidence = !evidence.textPreview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || evidence.imageDataURL != nil
-            guard extractionMatchesProfile || extractionHasEvidence else { continue }
+            let fileIsReadable = FileManager.default.isReadableFile(atPath: file.url.path)
+            guard extractionMatchesProfile || extractionHasEvidence || fileIsReadable else { continue }
             do {
                 let embedding = try await semanticEmbedder.embedDocument(
                     fileName: evidence.fileName,

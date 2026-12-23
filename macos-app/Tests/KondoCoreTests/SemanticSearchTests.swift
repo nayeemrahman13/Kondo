@@ -110,6 +110,33 @@ private struct SemanticIndexModel: DecisionEngine {
     #expect(await embedder.documentInputs.count == 1)
 }
 
+@Test func semanticBackfillEmbedsRenamedMediaByFilename() async throws {
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = base.appendingPathComponent("Downloads")
+    let cache = base.appendingPathComponent("cache")
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: base) }
+    try Data("audio".utf8).write(to: root.appendingPathComponent("voice-memo.mp3"))
+
+    let engine = SemanticIndexModel()
+    let config = KondoConfig()
+    let firstCatalog = FileCatalog(root: root, cacheDirectory: cache)
+    for file in await firstCatalog.snapshot() {
+        try await firstCatalog.indexFile(file, config: config, engine: engine)
+    }
+    try fm.moveItem(
+        at: root.appendingPathComponent("voice-memo.mp3"),
+        to: root.appendingPathComponent("renamed-voice-memo.mp3")
+    )
+
+    let embedder = EmbeddingStub()
+    let reopened = FileCatalog(root: root, cacheDirectory: cache, semanticEmbedder: embedder)
+    #expect(await reopened.indexMissingSemanticEmbeddings(config: config) == 1)
+    #expect(await reopened.snapshot().first?.profile?.semanticEmbedding == embeddingUnit(0))
+    #expect(await embedder.documentInputs.count == 1)
+}
+
 @Test func semanticBackfillRetriesWhenReadAccessReturns() async throws {
     let fm = FileManager.default
     let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
