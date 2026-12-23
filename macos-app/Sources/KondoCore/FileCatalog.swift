@@ -201,20 +201,19 @@ public actor FileCatalog {
     /// Fills vectors for profiles created while the embedding model was still downloading.
     /// Uses the saved classification rather than asking d1 again.
     @discardableResult
-    public func indexMissingSemanticEmbeddings(config: KondoConfig, limit: Int = 25) async -> Int {
+    public func indexMissingSemanticEmbeddings(config: KondoConfig, limit: Int? = nil) async -> Int {
         guard let semanticEmbedder, semanticEmbedder.isModelReady else { return 0 }
         if !loaded { rebuild() }
         var completed = 0
         for file in entries.values.sorted(by: { $0.modified > $1.modified }) {
             if Task.isCancelled { break }
+            if let limit, completed >= limit { break }
             index.restore(file.revision)
-            guard completed < limit,
-                  let saved = index.profiles[file.revision],
+            guard let saved = index.profiles[file.revision],
                   saved.semanticEmbedding == nil,
                   saved.allowsSemanticEmbedding,
                   DocumentRevision(file.url) == file.revision else { continue }
             let evidence = await Self.extract(file.url, config: config)
-            guard Self.contentHash(evidence) == saved.contentHash else { continue }
             do {
                 let embedding = try await semanticEmbedder.embedDocument(
                     fileName: evidence.fileName,

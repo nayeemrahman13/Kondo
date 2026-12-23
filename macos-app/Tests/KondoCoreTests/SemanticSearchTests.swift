@@ -94,12 +94,19 @@ private struct SemanticIndexModel: DecisionEngine {
     for file in await firstCatalog.snapshot() {
         try await firstCatalog.indexFile(file, config: config, engine: engine)
     }
-    #expect(await firstCatalog.snapshot().first?.profile?.semanticEmbedding == nil)
+    let firstProfile = try #require(await firstCatalog.snapshot().first?.profile)
+    #expect(firstProfile.semanticEmbedding == nil)
+
+    try fm.moveItem(
+        at: root.appendingPathComponent("public.txt"),
+        to: root.appendingPathComponent("renamed-public.txt")
+    )
 
     let embedder = EmbeddingStub()
     let reopened = FileCatalog(root: root, cacheDirectory: cache, semanticEmbedder: embedder)
     #expect(await reopened.indexMissingSemanticEmbeddings(config: config) == 1)
-    #expect(await reopened.snapshot().first?.profile?.semanticEmbedding == embeddingUnit(0))
+    let backfilledProfile = try #require(await reopened.snapshot().first?.profile)
+    #expect(backfilledProfile.semanticEmbedding == embeddingUnit(0))
     #expect(await embedder.documentInputs.count == 1)
 }
 
