@@ -217,6 +217,12 @@ public actor FileCatalog {
                   DocumentRevision(file.url) == file.revision else { continue }
             let evidence = await Self.extract(file.url, config: config)
             guard generation == currentGeneration else { break }
+            // Renames change the saved evidence hash, but an unreadable file must not
+            // turn a rich profile into a permanent filename-only vector.
+            let extractionMatchesProfile = Self.contentHash(evidence) == saved.contentHash
+            let extractionHasEvidence = !evidence.textPreview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || evidence.imageDataURL != nil
+            guard extractionMatchesProfile || extractionHasEvidence else { continue }
             do {
                 let embedding = try await semanticEmbedder.embedDocument(
                     fileName: evidence.fileName,

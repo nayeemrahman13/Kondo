@@ -110,6 +110,36 @@ private struct SemanticIndexModel: DecisionEngine {
     #expect(await embedder.documentInputs.count == 1)
 }
 
+@Test func semanticBackfillRetriesWhenReadAccessReturns() async throws {
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = base.appendingPathComponent("Downloads")
+    let cache = base.appendingPathComponent("cache")
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: base) }
+    let fileURL = root.appendingPathComponent("public.txt")
+    try Data("Cedar public receipt".utf8).write(to: fileURL)
+
+    let engine = SemanticIndexModel()
+    let config = KondoConfig()
+    let firstCatalog = FileCatalog(root: root, cacheDirectory: cache)
+    for file in await firstCatalog.snapshot() {
+        try await firstCatalog.indexFile(file, config: config, engine: engine)
+    }
+
+    let embedder = EmbeddingStub()
+    let reopened = FileCatalog(root: root, cacheDirectory: cache, semanticEmbedder: embedder)
+    try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fileURL.path)
+    #expect(await reopened.indexMissingSemanticEmbeddings(config: config) == 0)
+    #expect(await reopened.snapshot().first?.profile?.semanticEmbedding == nil)
+    #expect(await embedder.documentInputs.isEmpty)
+
+    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    #expect(await reopened.indexMissingSemanticEmbeddings(config: config) == 1)
+    #expect(await reopened.snapshot().first?.profile?.semanticEmbedding == embeddingUnit(0))
+    #expect(await embedder.documentInputs.count == 1)
+}
+
 @Test func semanticRecallIsAdditiveAndKeepsHardConstraints() async throws {
     let fm = FileManager.default
     let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
