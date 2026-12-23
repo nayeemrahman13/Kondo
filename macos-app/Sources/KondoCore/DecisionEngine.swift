@@ -248,6 +248,7 @@ public actor ModelManager {
         do {
             try await download(files: [ModelSpec.modelFile, ModelSpec.embeddingFile], onProgress: onProgress)
         } catch {
+            if error is CancellationError { throw error }
             // Semantic recall is additive. Never leave tagging unable to start because its
             // optional second model failed after d1 finished; startup prefetch retries it.
             guard ModelSpec.modelFile.isComplete(in: modelsDirectory), !ModelSpec.embeddingFile.isComplete(in: modelsDirectory) else { throw error }
