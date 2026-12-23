@@ -123,8 +123,13 @@ private func createSampleJPEGWithEXIF(at url: URL) throws {
 
     #expect(manager.isModelReady())
     #expect(!manager.isVisionReady())
+    let embeddingURL = dir.appendingPathComponent(ModelSpec.embeddingFile.fileName)
+    try Data("incomplete".utf8).write(to: embeddingURL)
+    let embeddingHandle = try FileHandle(forWritingTo: embeddingURL)
+    try embeddingHandle.truncate(atOffset: UInt64(ModelSpec.embeddingFile.expectedBytes))
+    try embeddingHandle.close()
     try await manager.downloadModels { progress in
-        #expect(progress.totalBytes == ModelSpec.modelFile.expectedBytes)
+        #expect(progress.totalBytes == ModelSpec.modelFile.expectedBytes + ModelSpec.embeddingFile.expectedBytes)
     }
 
     let visionURL = dir.appendingPathComponent(ModelSpec.mmprojFile.fileName)

@@ -177,7 +177,7 @@ private struct SemanticIndexModel: DecisionEngine {
     try Data().write(to: exact)
     try Data().write(to: lease)
     let files = await FileCatalog(root: root).snapshot()
-    let leaseID = lease.path
+    let leaseID = try #require(files.first { $0.name == "lease-scan.pdf" }?.id)
     let scores = [leaseID: 0.9]
 
     let additive = FileSearch("apartment stuff").results(in: files, semanticScores: scores)
