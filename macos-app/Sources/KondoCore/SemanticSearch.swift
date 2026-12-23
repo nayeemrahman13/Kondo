@@ -131,6 +131,23 @@ public actor LlamaEmbeddingEngine: SemanticEmbeddingEngine {
         try Task.checkCancellation()
 
         let url = URL(string: "http://127.0.0.1:\(port)/embedding")!
+        var candidate = input
+        var inputTooLarge: DecisionEngineError?
+        for _ in 0..<5 {
+            do {
+                return try await requestEmbedding(candidate, url: url)
+            } catch DecisionEngineError.httpError(let code, let body)
+                        where code == 400 && body.contains("too large") {
+                inputTooLarge = .httpError(code, body)
+                let shortened = max(128, candidate.count / 2)
+                guard shortened < candidate.count else { break }
+                candidate = String(candidate.prefix(shortened))
+            }
+        }
+        throw inputTooLarge ?? DecisionEngineError.serverStartFailed("Embedding input exceeded the server context")
+    }
+
+    private func requestEmbedding(_ input: String, url: URL) async throws -> [Float] {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -217,9 +234,11 @@ public actor LlamaEmbeddingEngine: SemanticEmbeddingEngine {
         stopServer()
         let proc = Process()
         proc.executableURL = binary
+        // llama.cpp rejects one pooled input longer than the physical batch,
+        // so the batch must cover the whole 2,048-token embedding context.
         proc.arguments = [
             "-m", modelURL.path, "--host", "127.0.0.1", "--port", "\(port)",
-            "--embeddings", "-np", "1", "-c", "2048", "-b", "512", "-ub", "512",
+            "--embeddings", "-np", "1", "-c", "2048", "-b", "2048", "-ub", "2048",
         ]
         let helpers = binary.deletingLastPathComponent()
         var environment = ProcessInfo.processInfo.environment

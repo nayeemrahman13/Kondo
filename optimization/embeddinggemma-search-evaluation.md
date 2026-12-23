@@ -6,8 +6,8 @@ Date: 2026-12-23
 
 Kondo now keeps its existing filename, metadata, Spotlight-content, intent, and d1 reranking pipeline, and adds a local EmbeddingGemma recall layer beside it:
 
-- `embeddinggemma-300M-qat-Q4_0.gguf` is pinned by size and SHA-256 and served only on `127.0.0.1` by the bundled `llama-server` embedding endpoint.
-- Documents use EmbeddingGemma's `title: <title> | text: <text>` prompt; queries use `task: search result | query: <query>`.
+- `embeddinggemma-300M-qat-Q4_0.gguf` is pinned by size and SHA-256 and served only on `127.0.0.1` by the bundled `llama-server` embedding endpoint. New installations download it during setup; existing installations fetch it once in the background.
+- Documents use EmbeddingGemma's `title: <title> | text: <text>` prompt; queries use `task: search result | query: <query>`. Inputs too large for the 2,048-token context retry at halved length rather than being dropped.
 - After d1 classifies a supported file, Kondo stores a normalized full-width 768-dimensional vector in the local document index. Existing v5 profiles remain valid and are backfilled with vectors rather than reclassified.
 - Before d1 refinement, meaning-only matches are appended after matches produced by the current pipeline rather than replacing or reordering them. Date and file-type constraints remain hard filters. For the fixed six-candidate d1 rerank prompt, up to two slots are reserved for semantic-only candidates; d1 remains responsible for decisions and reranking and may reorder that mixed candidate set as it already does for current matches.
 - Files classified as sensitive, and files in `dev_config`, never persist a semantic vector. This is the same boundary as Kondo's existing hashed term index. Such files cannot be recalled by meaning alone; that loss of recall is intentional.
@@ -48,10 +48,10 @@ This directly addresses the earlier exposure concern: those files do not get a p
 |---|---:|
 | First-setup download | +277,852,192 bytes (278 MB / 265 MiB), a 25.3% increase over d1's 1,099,629,888 bytes |
 | Total first-setup download | 1,377,482,080 bytes (1.38 GB / 1.28 GiB), excluding the deferred 203 MB vision adapter |
-| Embedding server memory | about 389 MiB RSS on Linux CPU while loaded |
+| Embedding server memory | about 389 MiB RSS on Linux CPU while loaded, rising to about 426 MiB after a 1,009-token stress input |
 | Memory lifetime | transient: the embedding server exits after 30 seconds idle or under memory pressure; during bulk indexing it can coexist with the d1 server |
 | Index storage | 3,072 bytes of raw float data per embedded document before plist overhead |
-| Warm indexing inference | 2.79 seconds for 46 fixture documents, about 60.7 ms/file |
+| Warm indexing inference | 2.79 seconds for 46 mostly short fixture documents, about 60.7 ms/file; one 1,009-token stress input took 1.10 seconds |
 | Warm query inference | mean 15.1 ms/query |
 | Cold local-server start plus first query | about 0.68 seconds on Linux CPU |
 
