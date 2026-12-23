@@ -53,15 +53,18 @@ public struct FileSearch: Sendable {
         contentHits: Set<String> = [],
         intent: DocumentIntent? = nil,
         rerankScores: [String: Double] = [:],
+        semanticScores: [String: Double] = [:],
         limit: Int = 40
     ) -> [CatalogFile] {
         let tokens = terms.map(DocumentProfile.tokens)
         var ranked: [(file: CatalogFile, score: Int)] = []
+        var semanticOnly: [(file: CatalogFile, similarity: Double)] = []
         for file in files {
             if Task.isCancelled { return [] }
             if let interval, file.modified < interval.start || file.modified >= interval.end { continue }
             if !extensions.isEmpty && !extensions.contains(file.url.pathExtension.lowercased()) { continue }
             var score = 0
+            var includeInCurrentRanking = terms.isEmpty
             if !terms.isEmpty {
                 let name = Self.normalize(file.name)
                 let parent = file.url.deletingLastPathComponent().lastPathComponent
@@ -84,23 +87,41 @@ public struct FileSearch: Sendable {
                 let semantic = file.profile.flatMap { intent?.score($0) } ?? 0
                 let actionMatch = actionFilter.map { file.profile?.actions.contains($0) == true } ?? false
                 let exact = matched == terms.count
-                guard exact || contentHits.contains(file.id) || semantic > 0 || actionMatch else { continue }
-                if name.hasPrefix(phrase) { score += 12 }
-                if exact { score += 8 }
-                if contentHits.contains(file.id) { score += 5 }
-                if actionMatch { score += 6 }
-                score += semantic
+                includeInCurrentRanking = exact || contentHits.contains(file.id) || semantic > 0 || actionMatch
+                if includeInCurrentRanking {
+                    if name.hasPrefix(phrase) { score += 12 }
+                    if exact { score += 8 }
+                    if contentHits.contains(file.id) { score += 5 }
+                    if actionMatch { score += 6 }
+                    score += semantic
+                }
             }
             if let rerank = rerankScores[file.id], rerank.isFinite {
                 score += Int((rerank * 12.0).rounded())
+                includeInCurrentRanking = true
             }
-            ranked.append((file, score))
+            if includeInCurrentRanking {
+                ranked.append((file, score))
+            } else if let similarity = semanticScores[file.id], similarity.isFinite {
+                semanticOnly.append((file, similarity))
+            }
         }
         ranked.sort {
             if $0.score != $1.score { return $0.score > $1.score }
             if $0.file.modified != $1.file.modified { return $0.file.modified > $1.file.modified }
             return $0.file.id < $1.file.id
         }
-        return ranked.prefix(max(0, limit)).map(\.file)
+        let current = ranked.map(\.file)
+        guard !semanticOnly.isEmpty else {
+            return Array(current.prefix(max(0, limit)))
+        }
+        semanticOnly.sort {
+            if $0.similarity != $1.similarity { return $0.similarity > $1.similarity }
+            if $0.file.modified != $1.file.modified { return $0.file.modified > $1.file.modified }
+            return $0.file.id < $1.file.id
+        }
+        let currentIDs = Set(current.map(\.id))
+        let additions = semanticOnly.filter { !currentIDs.contains($0.file.id) }.map(\.file)
+        return Array((current + additions).prefix(max(0, limit)))
     }
 }

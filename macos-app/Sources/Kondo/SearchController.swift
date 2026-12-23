@@ -124,6 +124,7 @@ final class SearchController: NSObject, NSWindowDelegate {
             catalog: state.catalog,
             config: state.config,
             engine: state.isModelReady ? state.engine : nil,
+            embedder: state.embeddingEngine,
             dismissedActionKeys: state.dismissedActionKeys,
             onDismissAction: { [weak state] file, action in
                 state?.dismissActionItem(ActionItem(file: file, action: action))
@@ -184,10 +185,12 @@ final class SearchModel: NSObject {
     let catalog: FileCatalog
     let config: KondoConfig
     let engine: (any DecisionEngine)?
+    let embedder: (any SemanticEmbeddingEngine)?
     var root: URL { config.watchDirectoryURL }
     private var semanticWork: Task<Void, Never>?
     private var intent: DocumentIntent?
     private var rerankScores: [String: Double] = [:]
+    private var semanticScores: [String: Double] = [:]
     private var spotlightHits = Set<String>()
     var refining = false
     var query = "" { didSet { refresh() } }
@@ -211,12 +214,14 @@ final class SearchModel: NSObject {
         catalog: FileCatalog,
         config: KondoConfig,
         engine: (any DecisionEngine)?,
+        embedder: (any SemanticEmbeddingEngine)? = nil,
         dismissedActionKeys: Set<String> = [],
         onDismissAction: ((CatalogFile, ActionObligation) -> Void)? = nil
     ) {
         self.catalog = catalog
         self.config = config
         self.engine = engine
+        self.embedder = embedder
         self.dismissedActionKeys = dismissedActionKeys
         self.onDismissAction = onDismissAction
     }
@@ -260,6 +265,7 @@ final class SearchModel: NSObject {
         semanticWork?.cancel()
         intent = nil
         rerankScores.removeAll()
+        semanticScores.removeAll()
         spotlightHits.removeAll()
         refining = false
         metadata?.stop()
@@ -281,26 +287,67 @@ final class SearchModel: NSObject {
             do { try await Task.sleep(for: .milliseconds(130)) } catch { return }
             self?.searchContent(request)
         }
-        guard let engine, request.terms.count >= 2 else { return }
-        semanticWork = Task { [weak self, catalog, config, generation, query] in
+        let decisionEngine = engine
+        let embeddingEngine = embedder
+        guard decisionEngine != nil || embeddingEngine != nil, request.terms.count >= 2 else { return }
+        semanticWork = Task { [weak self, catalog, config, generation, query, decisionEngine, embeddingEngine] in
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
             let files = await catalog.snapshot()
             guard !Task.isCancelled, self?.generation == generation else { return }
+
             let hasProfiles = files.contains(where: { $0.profile != nil })
-            let initialMatches = FileSearch(query).results(
+            let intentTask: Task<DocumentIntent?, Never>?
+            if let decisionEngine, hasProfiles {
+                intentTask = Task { await DocumentIntent.interpret(query, config: config, engine: decisionEngine) }
+            } else {
+                intentTask = nil
+            }
+            defer { intentTask?.cancel() }
+
+            var embeddingScores: [String: Double] = [:]
+            if let embeddingEngine, embeddingEngine.isModelReady,
+               files.contains(where: { $0.profile?.semanticEmbedding != nil }) {
+                do {
+                    let vector = try await embeddingEngine.embedQuery(query)
+                    embeddingScores = SemanticSearch.scores(queryEmbedding: vector, files: files)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    embeddingScores = [:]
+                }
+            }
+            guard !Task.isCancelled, self?.generation == generation else { return }
+            if !embeddingScores.isEmpty {
+                self?.semanticScores = embeddingScores
+                self?.rank(request)
+            }
+
+            let initialCurrent = FileSearch(query).results(
                 in: files,
                 contentHits: self?.spotlightHits ?? [],
                 limit: CandidateReranker.maxCandidates
             )
-            guard hasProfiles || initialMatches.count >= 2 else { return }
+            let initialMatches = Self.preliminaryCandidates(
+                current: initialCurrent,
+                files: files,
+                semanticScores: embeddingScores,
+                limit: CandidateReranker.maxCandidates
+            )
+            guard let engine = decisionEngine, hasProfiles || initialMatches.count >= 2 else { return }
             self?.refining = true
-            let suggestion = hasProfiles ? await DocumentIntent.interpret(query, config: config, engine: engine) : nil
+            let suggestion = await intentTask?.value
             guard !Task.isCancelled, let self, self.generation == generation else { return }
             self.intent = suggestion
-            let preliminary = FileSearch(query).results(
+            let currentPreliminary = FileSearch(query).results(
                 in: files,
                 contentHits: self.spotlightHits,
                 intent: suggestion,
+                limit: CandidateReranker.maxCandidates
+            )
+            let preliminary = Self.preliminaryCandidates(
+                current: currentPreliminary,
+                files: files,
+                semanticScores: embeddingScores,
                 limit: CandidateReranker.maxCandidates
             )
             var scores: [String: Double] = [:]
@@ -315,7 +362,7 @@ final class SearchModel: NSObject {
             guard !Task.isCancelled, self.generation == generation else { return }
             self.refining = false
             self.rerankScores = scores
-            if suggestion != nil || !scores.isEmpty { self.rank(request) }
+            if suggestion != nil || !scores.isEmpty || !embeddingScores.isEmpty { self.rank(request) }
         }
     }
 
@@ -350,13 +397,47 @@ final class SearchModel: NSObject {
         rank(FileSearch(query))
     }
 
+    /// Keeps the strongest current-search candidates dominant while reserving room for
+    /// semantic-only recall in the fixed-size d1 reranking prompt.
+    private static func preliminaryCandidates(
+        current: [CatalogFile],
+        files: [CatalogFile],
+        semanticScores: [String: Double],
+        limit: Int
+    ) -> [CatalogFile] {
+        guard limit > 1, !semanticScores.isEmpty else { return Array(current.prefix(max(0, limit))) }
+        let currentIDs = Set(current.map(\.id))
+        let semanticRanked = files.compactMap { file -> (file: CatalogFile, similarity: Double)? in
+            guard !currentIDs.contains(file.id), let similarity = semanticScores[file.id] else { return nil }
+            return (file, similarity)
+        }.sorted {
+            if $0.similarity != $1.similarity { return $0.similarity > $1.similarity }
+            if $0.file.modified != $1.file.modified { return $0.file.modified > $1.file.modified }
+            return $0.file.id < $1.file.id
+        }.map(\.file)
+        let reserved = min(2, semanticRanked.count, max(0, limit - 1))
+        var merged = Array(current.prefix(max(0, limit - reserved)))
+        merged.append(contentsOf: semanticRanked.prefix(reserved))
+        let mergedIDs = Set(merged.map(\.id))
+        for file in current + semanticRanked where merged.count < limit && !mergedIDs.contains(file.id) {
+            merged.append(file)
+        }
+        return merged
+    }
+
     private func rank(_ request: FileSearch) {
         work?.cancel()
-        work = Task { [weak self, catalog, generation, intent, rerankScores, spotlightHits] in
+        work = Task { [weak self, catalog, generation, intent, rerankScores, semanticScores, spotlightHits] in
             let files = await catalog.snapshot()
             guard !Task.isCancelled else { return }
             let worker = Task.detached(priority: .userInitiated) {
-                request.results(in: files, contentHits: spotlightHits, intent: intent, rerankScores: rerankScores)
+                request.results(
+                    in: files,
+                    contentHits: spotlightHits,
+                    intent: intent,
+                    rerankScores: rerankScores,
+                    semanticScores: semanticScores
+                )
             }
             let matches = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard !Task.isCancelled, let self, self.generation == generation else { return }

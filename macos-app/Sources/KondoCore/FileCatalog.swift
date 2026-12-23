@@ -42,11 +42,14 @@ public actor FileCatalog {
 
     private static let logger = Logger(subsystem: "com.kondo.app", category: "DocumentIndex")
     private var index: DocumentIndex
+    private let semanticEmbedder: (any SemanticEmbeddingEngine)?
     private var pending: [DocumentRevision: Task<SystemOneResponse, Error>] = [:]
     private var pruneTask: Task<Void, Never>?
 
-    public init(root: URL, additionalRoots: [URL] = [], cacheDirectory: URL? = nil, config: KondoConfig = KondoConfig()) {
+    public init(root: URL, additionalRoots: [URL] = [], cacheDirectory: URL? = nil, config: KondoConfig = KondoConfig(),
+                semanticEmbedder: (any SemanticEmbeddingEngine)? = nil) {
         index = DocumentIndex(directory: cacheDirectory, config: config)
+        self.semanticEmbedder = semanticEmbedder
         self.cacheDirectory = cacheDirectory
         originalRoots = ([root] + additionalRoots).map(\.standardizedFileURL)
         roots = originalRoots.map(Self.canonical)
@@ -188,14 +191,77 @@ public actor FileCatalog {
         FileExtractor.extract(from: url, maxTextChars: config.maxTextChars, maxImageEdge: config.maxImageEdge)
     }
 
-    func classify(url: URL, revision: DocumentRevision, evidence: ExtractedEvidence,
-                  config: KondoConfig, engine: any DecisionEngine) async throws -> SystemOneResponse {
+    private static func contentHash(_ evidence: ExtractedEvidence) -> Data {
         var digest = SHA256()
         digest.update(data: Data(evidence.renderStateText().utf8))
         if let image = evidence.imageDataURL { digest.update(data: Data(image.utf8)) }
-        let hash = Data(digest.finalize())
+        return Data(digest.finalize())
+    }
+
+    /// Fills vectors for profiles created while the embedding model was still downloading.
+    /// Uses the saved classification rather than asking d1 again.
+    @discardableResult
+    public func indexMissingSemanticEmbeddings(config: KondoConfig, limit: Int = 25) async -> Int {
+        guard let semanticEmbedder, semanticEmbedder.isModelReady else { return 0 }
+        if !loaded { rebuild() }
+        var completed = 0
+        for file in entries.values.sorted(by: { $0.modified > $1.modified }) {
+            if Task.isCancelled { break }
+            index.restore(file.revision)
+            guard completed < limit,
+                  let saved = index.profiles[file.revision],
+                  saved.semanticEmbedding == nil,
+                  saved.allowsSemanticEmbedding,
+                  DocumentRevision(file.url) == file.revision else { continue }
+            let evidence = await Self.extract(file.url, config: config)
+            guard Self.contentHash(evidence) == saved.contentHash else { continue }
+            do {
+                let embedding = try await semanticEmbedder.embedDocument(
+                    fileName: evidence.fileName,
+                    text: evidence.textPreview
+                )
+                var updated = saved
+                updated.storeSemanticEmbedding(embedding)
+                do {
+                    try index.store(updated, revision: file.revision)
+                } catch {
+                    index.profiles[file.revision] = updated
+                    Self.logger.error("Document index write failed. Using in-memory semantic embedding.")
+                }
+                completed += 1
+            } catch is CancellationError {
+                break
+            } catch {
+                Self.logger.warning("Semantic backfill skipped for \(file.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return completed
+    }
+
+    func classify(url: URL, revision: DocumentRevision, evidence: ExtractedEvidence,
+                  config: KondoConfig, engine: any DecisionEngine) async throws -> SystemOneResponse {
+        let hash = Self.contentHash(evidence)
         index.restore(revision)
-        if let saved = index.profiles[revision], saved.contentHash == hash { return saved.response }
+        if let saved = index.profiles[revision], saved.contentHash == hash {
+            if saved.semanticEmbedding == nil, saved.allowsSemanticEmbedding,
+               let semanticEmbedder, semanticEmbedder.isModelReady {
+                do {
+                    let embedding = try await semanticEmbedder.embedDocument(
+                        fileName: evidence.fileName,
+                        text: evidence.textPreview
+                    )
+                    var updated = saved
+                    updated.storeSemanticEmbedding(embedding)
+                    do { try index.store(updated, revision: revision) }
+                    catch { index.profiles[revision] = updated }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    Self.logger.warning("Semantic indexing skipped for \(evidence.fileName, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            return saved.response
+        }
         if let task = pending[revision] { return try await task.value }
         let currentGeneration = generation
         let task = Task {
@@ -203,7 +269,20 @@ public actor FileCatalog {
             try Task.checkCancellation()
             guard generation == currentGeneration, DocumentRevision(url) == revision else { throw CancellationError() }
             guard response.answers["category"]?.choice != nil else { return response }
-            let profile = DocumentProfile(response: response, text: evidence.textPreview, config: config, contentHash: hash)
+            var profile = DocumentProfile(response: response, text: evidence.textPreview, config: config, contentHash: hash)
+            if profile.allowsSemanticEmbedding, let semanticEmbedder, semanticEmbedder.isModelReady {
+                do {
+                    let embedding = try await semanticEmbedder.embedDocument(
+                        fileName: evidence.fileName,
+                        text: evidence.textPreview
+                    )
+                    profile.storeSemanticEmbedding(embedding)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    Self.logger.warning("Semantic indexing skipped for \(evidence.fileName, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
+            }
             do { try index.store(profile, revision: revision) }
             catch {
                 index.profiles[revision] = profile

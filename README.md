@@ -18,11 +18,11 @@ No cloud APIs, no file uploads, and zero generative-LLM JSON parsing — Kondo r
 
 ## Why does Kondo need a local model?
 
-Kondo reads your files to tag them. Text from PDFs and documents, OCR from screenshots and scans, image thumbnails, the site a file came from, and file metadata. For tax forms, bank statements, API keys, and screenshots of private conversations, we believe that should never leave your Mac. The model (LiquidAI d1-2B, about 1.1 GB up front) runs entirely on your machine. No account, no API key, no per-file bill, and it works offline.
+Kondo reads your files to tag them. Text from PDFs and documents, OCR from screenshots and scans, image thumbnails, the site a file came from, and file metadata. For tax forms, bank statements, API keys, and screenshots of private conversations, we believe that should never leave your Mac. The decision model (LiquidAI d1-2B, about 1.1 GB up front) and the EmbeddingGemma search model (278 MB) run entirely on your machine. No account, no API key, no per-file bill, and it works offline.
 
 Rules and Spotlight do part of this job. Installers and obvious filenames don't need a model, and Kondo tries those first. The model earns its disk space on judgment calls. Telling an unpaid bill from a paid receipt, naming a screenshot from what's actually in it, ranking which file an "Upload Resume" dialog wants, and flagging sensitive files by their contents rather than their filenames. With a confidence score, so it says "not sure, review this" instead of guessing.
 
-A cloud version would meter every download, send your W-2 to someone else's servers, and break the day a provider retires a model. We'd rather ship 1.3 GB.
+A cloud version would meter every download, send your W-2 to someone else's servers, and break the day a provider retires a model. We'd rather ship about 1.6 GB.
 
 ---
 
@@ -74,15 +74,15 @@ When Kondo classifies or indexes files, the local d1 model also flags **Needs Ac
 
 After setup, press **Control–Option–K** (`⌃⌥K`) or choose **Find a File…** in the Kondo menu. General settings lets you toggle the shortcut or pick another preset (`⌃⌥K`, `⌃⌥F`, `⌥⇧Space`, `⌃⇧Space`).
 
-Start typing a filename, tag, folder, action (`needs action`, `ready to expense`, `tax`), or a phrase like “Stripe invoices last month”. The palette searches the watched folder and its immediate subfolders, including locally indexed Spotlight text where available, and uses a single-pass on-device d1 reranker when multiple candidates compete (in both Search and the Upload Picker). Date filters use modification time. The list shows up to 40 matches. An empty query shows recent files.
+Start typing a filename, tag, folder, action (`needs action`, `ready to expense`, `tax`), or a phrase like “Stripe invoices last month”. The palette searches the watched folder and its immediate subfolders, including locally indexed Spotlight text where available, and uses a single-pass on-device d1 reranker when multiple candidates compete (in both Search and the Upload Picker). Non-sensitive indexed documents also carry local EmbeddingGemma meaning vectors, so a phrase such as “apartment stuff” can surface a lease even when the phrase never appears in the file. The existing filename, metadata, content, and d1 ranking pipeline remains in place; meaning matches add recall alongside it. Date filters use modification time. The list shows up to 40 matches. An empty query shows recent files.
 
 Use ↑ and ↓ to select, Return to open, Command–Return to reveal in Finder, and Command–Y to preview. Space previews after navigating with the arrow keys. Escape exits preview or closes search. No Accessibility permission is required for the shortcut.
 
 ### First launch
 
-Kondo uses `LiquidAI/d1-2B-GGUF` (`d1-2B-Q4_K_M.gguf`, downloaded on first launch into `~/Library/Application Support/Kondo/models/`) served locally by `llama-server`'s `/v1/systemone` endpoint. The `mmproj-d1-2B-Q8_0.gguf` vision adapter (about 200 MB) is fetched automatically the first time Kondo needs to look at an image.
+Kondo uses `LiquidAI/d1-2B-GGUF` (`d1-2B-Q4_K_M.gguf`, downloaded on first launch into `~/Library/Application Support/Kondo/models/`) served locally by `llama-server`'s `/v1/systemone` endpoint. Semantic search uses `ggml-org/embeddinggemma-300M-qat-q4_0-GGUF` (278 MB) through the same local server binary. The `mmproj-d1-2B-Q8_0.gguf` vision adapter (about 200 MB) is fetched automatically the first time Kondo needs to look at an image.
 
-Setup downloads about 1.1 GB once. You can start searching before it finishes. Keep Kondo running to organize files that arrive while setup is in progress. Kondo retries network failures automatically. To retry manually, go to **Settings → Downloads**.
+Setup downloads about 1.4 GB once. You can start searching before it finishes. Keep Kondo running to organize files that arrive while setup is in progress. Kondo retries network failures automatically. To retry manually, go to **Settings → Downloads**.
 
 To notarize `Kondo.dmg` for public distribution:
 
@@ -191,4 +191,4 @@ uv run pytest -m integration -s
 
 Kondo builds profiles when it classifies new downloads. In **General → Document index**, use **Index Existing Files** to include older documents and images in the watched folder and immediate subfolders. This action leaves filenames, tags and locations unchanged. You can stop the job or clear the derived index.
 
-Kondo uses extracted previews, OCR and images where available. In the local Application Support/Kondo/DocumentIndex folder it saves type and category decisions, confidence scores, a payment signal, evidence fingerprints and hashed search terms. It skips term indexing for files identified as sensitive or developer configuration. Hashes are not encryption. The index contains no raw text, thumbnails, filenames or search history. The app invalidates entries on file replacement or changes to size or modification time. Run indexing again to refresh edited files that were not automatically organized.
+Kondo uses extracted previews, OCR and images where available. In the local Application Support/Kondo/DocumentIndex folder it saves type and category decisions, confidence scores, a payment signal, evidence fingerprints, hashed search terms, and EmbeddingGemma meaning vectors. It skips term and meaning indexing for files identified as sensitive or developer configuration. Hashes and vectors are not encryption. The index contains no raw text, thumbnails, filenames or search history. The app invalidates entries on file replacement or changes to size or modification time. Run indexing again to refresh edited files that were not automatically organized.

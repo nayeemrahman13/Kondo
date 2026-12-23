@@ -158,6 +158,14 @@ public enum ModelSpec {
         expectedBytes: 203_031_584,
         sha256: "62cc6d74fd1e5b1d6b48518566bf4c0cfd2468079a0c096ea323b74eed01e0d1"
     )
+
+    private static let embeddingBaseURL = URL(string: "https://huggingface.co/ggml-org/embeddinggemma-300M-qat-q4_0-GGUF/resolve/8dd0ca2a66a8f14470acb0e2a71f801afbc5fb73/")!
+    public static let embeddingFile = ModelFileSpec(
+        fileName: "embeddinggemma-300M-qat-Q4_0.gguf",
+        downloadURL: embeddingBaseURL.appendingPathComponent("embeddinggemma-300M-qat-Q4_0.gguf"),
+        expectedBytes: 277_852_192,
+        sha256: "50d28e22432a148f6f8a86eab3700f92add5d1f54baf7790675a2a4dadbccf26"
+    )
 }
 
 public struct ModelDownloadProgress: Sendable, Equatable {
@@ -207,6 +215,7 @@ public enum DecisionEngineError: Error, LocalizedError, Sendable {
 }
 
 public actor ModelManager {
+    private static let logger = Logger(subsystem: "com.kondo.app", category: "ModelManager")
     public let modelsDirectory: URL
 
     public init(modelsDirectory: URL = KondoPaths.modelsDirectory) {
@@ -229,10 +238,27 @@ public actor ModelManager {
         ModelSpec.mmprojFile.isComplete(in: modelsDirectory)
     }
 
+    public nonisolated func isEmbeddingReady() -> Bool {
+        ModelSpec.embeddingFile.isComplete(in: modelsDirectory)
+    }
+
     public func downloadModels(
         onProgress: @escaping @Sendable (ModelDownloadProgress) -> Void
     ) async throws {
-        try await download(files: [ModelSpec.modelFile], onProgress: onProgress)
+        do {
+            try await download(files: [ModelSpec.modelFile, ModelSpec.embeddingFile], onProgress: onProgress)
+        } catch {
+            // Semantic recall is additive. Never leave tagging unable to start because its
+            // optional second model failed after d1 finished; startup prefetch retries it.
+            guard ModelSpec.modelFile.isComplete(in: modelsDirectory), !ModelSpec.embeddingFile.isComplete(in: modelsDirectory) else { throw error }
+            Self.logger.warning("Embedding model download failed after d1 completed; semantic search will retry in the background")
+        }
+    }
+
+    public func downloadEmbeddingModel(
+        onProgress: @escaping @Sendable (ModelDownloadProgress) -> Void = { _ in }
+    ) async throws {
+        try await download(files: [ModelSpec.embeddingFile], onProgress: onProgress)
     }
 
     public func downloadVisionModel(

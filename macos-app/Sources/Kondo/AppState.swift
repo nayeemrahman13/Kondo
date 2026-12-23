@@ -49,6 +49,7 @@ final class AppState {
     private let configStore: ConfigStore
     private let modelManager: ModelManager
     let engine: LlamaServerEngine
+    let embeddingEngine: LlamaEmbeddingEngine
     private var ledger: Ledger?
     private var watcher: DownloadsWatcher?
     private var deferredFiles = Set<URL>()
@@ -109,9 +110,11 @@ final class AppState {
         self.configStore = configStore
         let loaded = configStore.load()
         self.config = loaded
+        self.embeddingEngine = LlamaEmbeddingEngine()
         self.catalog = FileCatalog(root: loaded.watchDirectoryURL,
             additionalRoots: loaded.captureDirectoryURLs.filter { $0 != loaded.watchDirectoryURL },
-            cacheDirectory: KondoPaths.appSupportDirectory.appendingPathComponent("DocumentIndex"), config: loaded)
+            cacheDirectory: KondoPaths.appSupportDirectory.appendingPathComponent("DocumentIndex"), config: loaded,
+            semanticEmbedder: embeddingEngine)
         self.modelManager = ModelManager()
         self.engine = LlamaServerEngine()
         self.ledger = try? Ledger()
@@ -128,6 +131,7 @@ final class AppState {
             scheduleBackgroundIndexing()
             prewarmEngine()
             prefetchVisionAdapter()
+            prefetchEmbeddingModel()
             scheduleCatchUpTagging()
         }
 
@@ -263,7 +267,10 @@ final class AppState {
         }
     }
 
-    static let setupSize = ByteCountFormatter.string(fromByteCount: ModelSpec.modelFile.expectedBytes, countStyle: .file)
+    static let setupSize = ByteCountFormatter.string(
+        fromByteCount: ModelSpec.modelFile.expectedBytes + ModelSpec.embeddingFile.expectedBytes,
+        countStyle: .file
+    )
 
     func installModel() {
         guard !isModelReady, !isDownloadingModel else { return }
@@ -290,6 +297,7 @@ final class AppState {
                 self.scheduleBackgroundIndexing()
                 self.startInitialOrganizeIfPending()
                 self.prefetchVisionAdapter()
+                self.prefetchEmbeddingModel()
             } catch {
                 Self.logger.error("Model download failed: \(Self.technicalDescription(of: error))")
                 self.isDownloadingModel = false
@@ -552,6 +560,7 @@ final class AppState {
         backgroundIndexTask = Task(priority: .background) { [weak self] in
             defer { Task { @MainActor [weak self] in self?.backgroundIndexTask = nil } }
             do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            _ = await catalogRef.indexMissingSemanticEmbeddings(config: currentConfig)
             let supported = FileExtensionSets.images.union(["pdf", "txt", "md", "docx", "rtf", "epub"])
             let candidates = await catalogRef.snapshot()
                 .filter { $0.profile == nil && supported.contains($0.url.pathExtension.lowercased()) }
@@ -678,6 +687,22 @@ final class AppState {
                 Self.logger.info("Vision adapter prefetched")
             } catch {
                 Self.logger.warning("Vision adapter prefetch failed; it will download on first use instead")
+            }
+        }
+    }
+
+    /// Existing installations already count as model-ready, so their semantic search
+    /// model is filled in once in the background. New installations download it during setup.
+    private func prefetchEmbeddingModel() {
+        guard isModelReady, !modelManager.isEmbeddingReady() else { return }
+        let currentConfig = config
+        Task(priority: .background) { [modelManager, catalog, currentConfig] in
+            do {
+                try await modelManager.downloadEmbeddingModel()
+                _ = await catalog.indexMissingSemanticEmbeddings(config: currentConfig)
+                Self.logger.info("Embedding model prefetched")
+            } catch {
+                Self.logger.warning("Embedding model prefetch failed; semantic search will retry on the next launch")
             }
         }
     }
