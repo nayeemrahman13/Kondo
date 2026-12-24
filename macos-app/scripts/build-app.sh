@@ -156,7 +156,7 @@ LLAMA_SERVER_SRC=""
 USING_PINNED_LLAMA=false
 
 llama_build_number() {
-    "$1" --version 2>/dev/null | sed -n '1s/.*build \([0-9][0-9]*\).*/\1/p'
+    { "$1" --version 2>&1 || true; } | sed -n '1s/.*build \([0-9][0-9]*\).*/\1/p'
 }
 
 if [[ -n "${KONDO_LLAMA_SERVER:-}" && -x "${KONDO_LLAMA_SERVER}" ]]; then
