@@ -4,7 +4,7 @@ set -euo pipefail
 FIXTURE_ROOT="${KONDO_VERIFY_ROOT:-/private/tmp/kondo-verify}"
 DOWNLOADS_DIR="${FIXTURE_ROOT}/Downloads"
 SUPPORT_DIR="${HOME}/Library/Application Support/Kondo"
-BACKUP_DIR="${FIXTURE_ROOT}/state"
+BACKUP_DIR="${HOME}/.kondo-verify-state"
 CONFIG_FILE="${SUPPORT_DIR}/config.json"
 CONFIG_BACKUP="${BACKUP_DIR}/config.json"
 CONFIG_ABSENT_MARKER="${BACKUP_DIR}/config-was-absent"
@@ -94,7 +94,9 @@ PY
 }
 
 prepare() {
-    mkdir -p "${BACKUP_DIR}" "${SUPPORT_DIR}"
+    install -d -m 700 "${BACKUP_DIR}"
+    chmod 700 "${BACKUP_DIR}"
+    mkdir -p "${SUPPORT_DIR}"
     if [[ ! -f "${CONFIG_BACKUP}" && ! -f "${CONFIG_ABSENT_MARKER}" ]]; then
         if [[ -f "${CONFIG_FILE}" ]]; then
             cp "${CONFIG_FILE}" "${CONFIG_BACKUP}"
