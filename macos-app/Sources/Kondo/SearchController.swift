@@ -291,6 +291,12 @@ final class SearchModel: NSObject {
         let embeddingEngine = embedder
         guard decisionEngine != nil || embeddingEngine != nil, request.terms.count >= 2 else { return }
         semanticWork = Task { [weak self, catalog, config, generation, query, decisionEngine, embeddingEngine] in
+            self?.refining = true
+            defer {
+                if let self, self.generation == generation {
+                    self.refining = false
+                }
+            }
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
             let files = await catalog.snapshot()
             guard !Task.isCancelled, self?.generation == generation else { return }

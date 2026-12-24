@@ -37,16 +37,13 @@ This monorepo contains the **native SwiftUI macOS app** (the product) and the **
 
 ## 1. Native macOS App (`macos-app/`)
 
-Requires macOS 15+ (Apple Silicon) and Xcode / Swift 6.2+. Packaging the app requires `llama-server` on the build machine. The packaged app includes it.
+Requires macOS 15+ (Apple Silicon) and Xcode / Swift 6.2+. Packaging uses a compatible installed `llama-server` when available, otherwise it downloads and verifies the pinned upstream build bundled into the app.
 
 ```bash
 cd macos-app
 
 # Run Swift Testing unit suite
 swift test
-
-# Install the required packaging dependency
-brew install llama.cpp
 
 # Build, sign (Developer ID if present in Keychain, else ad-hoc), and package Kondo.app + Kondo.dmg
 ./scripts/build-app.sh --dmg
