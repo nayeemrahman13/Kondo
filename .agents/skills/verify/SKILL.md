@@ -5,7 +5,7 @@ description: Check a Kondo change on macOS by building the real app, running tes
 
 # Verify Kondo before review
 
-Run from the repository root on macOS Apple Silicon. Do not use or mutate the real `~/Downloads`. The fixture script backs up Kondo's config, preferences, document index, and ledger state into the user-private `~/.kondo-verify-state`, points Kondo at `/private/tmp/kondo-verify/Downloads`, and creates a blank non-identifying lease plus an unrelated pasta note there.
+Run from the repository root on macOS Apple Silicon. Do not use or mutate the real `~/Downloads`. The fixture script backs up Kondo's config, preferences, document index, and ledger state into the user-private `~/.kondo-verify-state`, starts the run with an empty index/ledger and controlled preferences, points Kondo at `/private/tmp/kondo-verify/Downloads`, and creates a blank non-identifying lease plus an unrelated pasta note there.
 
 ## Required gates
 

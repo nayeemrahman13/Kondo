@@ -168,6 +168,13 @@ backup_state() {
     fi
 }
 
+clear_live_state_for_verification() {
+    rm -rf "${INDEX_DIR}"
+    rm -f "${SUPPORT_DIR}"/kondo.db*
+    defaults delete "${PREFS_DOMAIN}" >/dev/null 2>&1 || true
+    defaults write "${PREFS_DOMAIN}" didInitialOrganize -bool true
+}
+
 clear_backup_state() {
     rm -f "${CONFIG_BACKUP}" "${CONFIG_ABSENT_MARKER}" "${INDEX_ABSENT_MARKER}" "${LEDGER_ABSENT_MARKER}" "${PREFS_BACKUP}" "${PREFS_ABSENT_MARKER}"
     rm -rf "${INDEX_BACKUP}" "${LEDGER_BACKUP}"
@@ -185,6 +192,7 @@ prepare() {
     else
         backup_state
     fi
+    clear_live_state_for_verification
     write_fixtures
     python3 - "${CONFIG_FILE}" "${DOWNLOADS_DIR}" <<'PY'
 import json
