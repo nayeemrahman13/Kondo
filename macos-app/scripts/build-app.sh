@@ -175,13 +175,23 @@ fi
 
 if [[ -z "${LLAMA_SERVER_SRC}" ]]; then
     PINNED_DIR="${APP_ROOT}/.build/llama.cpp-b13656"
-    PINNED_SERVER="${PINNED_DIR}/llama-b13656/llama-server"
-    if [[ ! -x "${PINNED_SERVER}" ]]; then
+    PINNED_EXTRACT_DIR="${PINNED_DIR}/llama-b13656"
+    PINNED_SERVER="${PINNED_EXTRACT_DIR}/llama-server"
+    PINNED_COMPLETE="${PINNED_DIR}/.complete-b13656"
+    if [[ ! -x "${PINNED_SERVER}" || ! -f "${PINNED_COMPLETE}" ]]; then
         echo "==> Downloading pinned llama.cpp b13656..."
         mkdir -p "${PINNED_DIR}"
-        curl -L --fail --silent --show-error -o "${PINNED_DIR}/llama.tar.gz" "${LLAMA_CPP_ARCHIVE_URL}"
-        echo "${LLAMA_CPP_ARCHIVE_SHA256}  ${PINNED_DIR}/llama.tar.gz" | shasum -a 256 -c -
-        tar -xzf "${PINNED_DIR}/llama.tar.gz" -C "${PINNED_DIR}"
+        rm -rf "${PINNED_DIR}/.extract.tmp"
+        rm -f "${PINNED_DIR}/llama.tar.gz.tmp"
+        curl -L --fail --silent --show-error -o "${PINNED_DIR}/llama.tar.gz.tmp" "${LLAMA_CPP_ARCHIVE_URL}"
+        echo "${LLAMA_CPP_ARCHIVE_SHA256}  ${PINNED_DIR}/llama.tar.gz.tmp" | shasum -a 256 -c -
+        mkdir -p "${PINNED_DIR}/.extract.tmp"
+        tar -xzf "${PINNED_DIR}/llama.tar.gz.tmp" -C "${PINNED_DIR}/.extract.tmp"
+        test -x "${PINNED_DIR}/.extract.tmp/llama-b13656/llama-server"
+        rm -rf "${PINNED_EXTRACT_DIR}"
+        mv "${PINNED_DIR}/.extract.tmp/llama-b13656" "${PINNED_EXTRACT_DIR}"
+        touch "${PINNED_COMPLETE}"
+        rm -rf "${PINNED_DIR}/.extract.tmp" "${PINNED_DIR}/llama.tar.gz.tmp" "${PINNED_DIR}/llama.tar.gz"
     fi
     LLAMA_SERVER_SRC="${PINNED_SERVER}"
     USING_PINNED_LLAMA=true
