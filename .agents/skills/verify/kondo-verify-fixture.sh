@@ -149,11 +149,22 @@ backup_state() {
         touch "${LEDGER_ABSENT_MARKER}"
     fi
 
-    if defaults export "${PREFS_DOMAIN}" "${PREFS_BACKUP}" >/dev/null 2>&1; then
+    prefs_read_error="${BACKUP_DIR}/.prefs-read-error"
+    if defaults read "${PREFS_DOMAIN}" >/dev/null 2>"${prefs_read_error}"; then
+        rm -f "${prefs_read_error}"
+        if ! defaults export "${PREFS_DOMAIN}" "${PREFS_BACKUP}" >/dev/null 2>&1; then
+            echo "Could not export existing ${PREFS_DOMAIN} preferences; left Kondo state untouched" >&2
+            exit 1
+        fi
         rm -f "${PREFS_ABSENT_MARKER}"
-    else
-        rm -f "${PREFS_BACKUP}"
+    elif grep -q "does not exist" "${prefs_read_error}" 2>/dev/null; then
+        rm -f "${prefs_read_error}" "${PREFS_BACKUP}"
         touch "${PREFS_ABSENT_MARKER}"
+    else
+        cat "${prefs_read_error}" >&2 2>/dev/null || true
+        rm -f "${prefs_read_error}"
+        echo "Could not read existing ${PREFS_DOMAIN} preferences; left Kondo state untouched" >&2
+        exit 1
     fi
 }
 
