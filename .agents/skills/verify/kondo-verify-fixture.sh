@@ -8,6 +8,14 @@ BACKUP_DIR="${HOME}/.kondo-verify-state"
 CONFIG_FILE="${SUPPORT_DIR}/config.json"
 CONFIG_BACKUP="${BACKUP_DIR}/config.json"
 CONFIG_ABSENT_MARKER="${BACKUP_DIR}/config-was-absent"
+INDEX_DIR="${SUPPORT_DIR}/DocumentIndex"
+INDEX_BACKUP="${BACKUP_DIR}/DocumentIndex"
+INDEX_ABSENT_MARKER="${BACKUP_DIR}/document-index-was-absent"
+LEDGER_BACKUP="${BACKUP_DIR}/ledger"
+LEDGER_ABSENT_MARKER="${BACKUP_DIR}/ledger-was-absent"
+PREFS_DOMAIN="com.kondo.app"
+PREFS_BACKUP="${BACKUP_DIR}/com.kondo.app.plist"
+PREFS_ABSENT_MARKER="${BACKUP_DIR}/prefs-were-absent"
 
 usage() {
     echo "Usage: $0 prepare|restore" >&2
@@ -93,16 +101,78 @@ def pdf_text(lines):
 PY
 }
 
-prepare() {
+require_kondo_stopped() {
+    if pgrep -x Kondo >/dev/null 2>&1; then
+        echo "Quit Kondo before running $0 so verification state is not copied or restored live" >&2
+        exit 1
+    fi
+}
+
+backup_state_exists() {
+    [[ -e "${CONFIG_BACKUP}" || -e "${CONFIG_ABSENT_MARKER}" || -e "${INDEX_BACKUP}" || -e "${INDEX_ABSENT_MARKER}" || -e "${LEDGER_BACKUP}" || -e "${LEDGER_ABSENT_MARKER}" || -e "${PREFS_BACKUP}" || -e "${PREFS_ABSENT_MARKER}" ]]
+}
+
+backup_state_complete() {
+    [[ -f "${CONFIG_BACKUP}" || -f "${CONFIG_ABSENT_MARKER}" ]] &&
+        [[ -d "${INDEX_BACKUP}" || -f "${INDEX_ABSENT_MARKER}" ]] &&
+        [[ -d "${LEDGER_BACKUP}" || -f "${LEDGER_ABSENT_MARKER}" ]] &&
+        [[ -f "${PREFS_BACKUP}" || -f "${PREFS_ABSENT_MARKER}" ]]
+}
+
+backup_state() {
     install -d -m 700 "${BACKUP_DIR}"
     chmod 700 "${BACKUP_DIR}"
+
+    if [[ -f "${CONFIG_FILE}" ]]; then
+        cp -p "${CONFIG_FILE}" "${CONFIG_BACKUP}"
+    else
+        touch "${CONFIG_ABSENT_MARKER}"
+    fi
+
+    if [[ -d "${INDEX_DIR}" ]]; then
+        rm -rf "${INDEX_BACKUP}"
+        ditto "${INDEX_DIR}" "${INDEX_BACKUP}"
+    else
+        touch "${INDEX_ABSENT_MARKER}"
+    fi
+
+    shopt -s nullglob
+    ledger_files=("${SUPPORT_DIR}"/kondo.db*)
+    shopt -u nullglob
+    if (( ${#ledger_files[@]} > 0 )); then
+        rm -rf "${LEDGER_BACKUP}"
+        install -d -m 700 "${LEDGER_BACKUP}"
+        for file in "${ledger_files[@]}"; do
+            cp -p "${file}" "${LEDGER_BACKUP}/"
+        done
+    else
+        touch "${LEDGER_ABSENT_MARKER}"
+    fi
+
+    if defaults export "${PREFS_DOMAIN}" "${PREFS_BACKUP}" >/dev/null 2>&1; then
+        rm -f "${PREFS_ABSENT_MARKER}"
+    else
+        rm -f "${PREFS_BACKUP}"
+        touch "${PREFS_ABSENT_MARKER}"
+    fi
+}
+
+clear_backup_state() {
+    rm -f "${CONFIG_BACKUP}" "${CONFIG_ABSENT_MARKER}" "${INDEX_ABSENT_MARKER}" "${LEDGER_ABSENT_MARKER}" "${PREFS_BACKUP}" "${PREFS_ABSENT_MARKER}"
+    rm -rf "${INDEX_BACKUP}" "${LEDGER_BACKUP}"
+}
+
+prepare() {
+    require_kondo_stopped
     mkdir -p "${SUPPORT_DIR}"
-    if [[ ! -f "${CONFIG_BACKUP}" && ! -f "${CONFIG_ABSENT_MARKER}" ]]; then
-        if [[ -f "${CONFIG_FILE}" ]]; then
-            cp "${CONFIG_FILE}" "${CONFIG_BACKUP}"
-        else
-            touch "${CONFIG_ABSENT_MARKER}"
+    if backup_state_exists; then
+        if ! backup_state_complete; then
+            echo "Incomplete verification backup in ${BACKUP_DIR}; resolve it manually before preparing again" >&2
+            exit 1
         fi
+        echo "Reusing existing verification backup in ${BACKUP_DIR}; restore it before capturing newer settings" >&2
+    else
+        backup_state
     fi
     write_fixtures
     python3 - "${CONFIG_FILE}" "${DOWNLOADS_DIR}" <<'PY'
@@ -129,20 +199,47 @@ path.parent.mkdir(parents=True, exist_ok=True)
 path.write_text(json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PY
     echo "Prepared controlled Kondo fixture at ${DOWNLOADS_DIR}"
-    echo "Config backup state is in ${BACKUP_DIR}"
+    echo "Kondo state backup is in ${BACKUP_DIR}"
 }
 
 restore() {
-    if [[ -f "${CONFIG_BACKUP}" ]]; then
-        cp "${CONFIG_BACKUP}" "${CONFIG_FILE}"
-        echo "Restored ${CONFIG_FILE}"
-    elif [[ -f "${CONFIG_ABSENT_MARKER}" ]]; then
-        rm -f "${CONFIG_FILE}"
-        echo "Removed verification config; there was no prior config"
-    else
-        echo "No fixture backup found at ${BACKUP_DIR}; left config untouched" >&2
+    require_kondo_stopped
+    if ! backup_state_exists; then
+        echo "No verification backup found at ${BACKUP_DIR}; left Kondo state untouched" >&2
         exit 1
     fi
+    if ! backup_state_complete; then
+        echo "Incomplete verification backup in ${BACKUP_DIR}; resolve it manually before restoring" >&2
+        exit 1
+    fi
+
+    if [[ -f "${CONFIG_BACKUP}" ]]; then
+        cp -p "${CONFIG_BACKUP}" "${CONFIG_FILE}"
+    elif [[ -f "${CONFIG_ABSENT_MARKER}" ]]; then
+        rm -f "${CONFIG_FILE}"
+    fi
+
+    rm -rf "${INDEX_DIR}"
+    if [[ -d "${INDEX_BACKUP}" ]]; then
+        ditto "${INDEX_BACKUP}" "${INDEX_DIR}"
+    fi
+
+    rm -f "${SUPPORT_DIR}"/kondo.db*
+    if [[ -d "${LEDGER_BACKUP}" ]]; then
+        for file in "${LEDGER_BACKUP}"/*; do
+            [[ -e "${file}" ]] || continue
+            cp -p "${file}" "${SUPPORT_DIR}/"
+        done
+    fi
+
+    defaults delete "${PREFS_DOMAIN}" >/dev/null 2>&1 || true
+    if [[ -f "${PREFS_BACKUP}" ]]; then
+        defaults import "${PREFS_DOMAIN}" "${PREFS_BACKUP}"
+    fi
+
+    clear_backup_state
+    rmdir "${BACKUP_DIR}" 2>/dev/null || true
+    echo "Restored Kondo's prior config, preferences, document index, and ledger state"
 }
 
 case "${1:-}" in

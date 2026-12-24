@@ -5,7 +5,7 @@ description: Check a Kondo change on macOS by building the real app, running tes
 
 # Verify Kondo before review
 
-Run from the repository root on macOS Apple Silicon. Do not use or mutate the real `~/Downloads`. The fixture script backs up `~/Library/Application Support/Kondo/config.json`, points Kondo at `/private/tmp/kondo-verify/Downloads`, and creates a blank non-identifying lease plus an unrelated pasta note there.
+Run from the repository root on macOS Apple Silicon. Do not use or mutate the real `~/Downloads`. The fixture script backs up Kondo's config, preferences, document index, and ledger state into the user-private `~/.kondo-verify-state`, points Kondo at `/private/tmp/kondo-verify/Downloads`, and creates a blank non-identifying lease plus an unrelated pasta note there.
 
 ## Required gates
 
@@ -14,7 +14,7 @@ Run from the repository root on macOS Apple Silicon. Do not use or mutate the re
 3. Run `cd macos-app && ./scripts/build-app.sh`, then `codesign --verify --deep --strict dist/Kondo.app`. A packaging failure is a product failure, not a test-environment footnote.
 4. Treat the packaged inference runtime as a separate gate: strict codesigning is not enough. With the same `GGML_BACKEND_DIR`/`GGML_BACKEND_PATH` environment the app uses, launch `dist/Kondo.app/Contents/Helpers/llama-server` against the local d1 model and require a 200 from `http://127.0.0.1:18421/health` (use another free port when 18421 is occupied), then stop it. If it crashes or never becomes healthy, d1-backed behavior is unverified even when filename search works. Also confirm during the UI pass whether `~/Library/Application Support/Kondo/DocumentIndex` profiles are created for the fixtures.
 5. If the diff touches the Python CLI, also run `uv sync --python 3.12 --extra dev` when needed and `uv run pytest -m "not integration"` from the repo root.
-6. Prepare the isolated fixture with `.agents/skills/verify/kondo-verify-fixture.sh prepare`. Quit any running Kondo (`osascript -e 'quit app "Kondo"' 2>/dev/null || true`), then launch the just-built app with `open -n macos-app/dist/Kondo.app`.
+6. Quit any running Kondo (`osascript -e 'quit app "Kondo"' 2>/dev/null || true`), prepare the isolated fixture with `.agents/skills/verify/kondo-verify-fixture.sh prepare`, then launch the just-built app with `open -n macos-app/dist/Kondo.app`. The script refuses to capture or restore state while Kondo is running.
 7. Exercise the real UI, not only shell tests. Open the file finder with Control–Option–K or the menu bar item. Verify:
    - `pasta` finds `pasta-notes.txt` (exact-search regression control).
    - `lease` finds `lease-scan.pdf` (filename/control control).
@@ -37,6 +37,6 @@ If the diff touches upload filtering, open panels, Accessibility, or browser int
 
 ## Finish safely and report
 
-1. Quit Kondo, restore the prior config with `.agents/skills/verify/kondo-verify-fixture.sh restore`, and keep the fixture artifacts for debugging.
+1. Quit Kondo, restore the prior app state with `.agents/skills/verify/kondo-verify-fixture.sh restore`, and keep the fixture artifacts for debugging.
 2. Report what ran and what it showed: test counts, packaging result, UI evidence (recording or screenshots), each pass/failure/untried surface, and whether the run caught a regression or passed cleanly.
 3. Attach or link the UI evidence in the PR or result. If any required surface could not be run, say exactly why and do not call the change fully verified.
