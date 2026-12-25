@@ -174,6 +174,8 @@ if [[ -n "${LLAMA_SERVER_SRC}" ]]; then
 
     # Recursively bundle all non-system dylibs and rewrite to @loader_path/
     python3 - "${HELPERS_DIR}" <<'PY'
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess
