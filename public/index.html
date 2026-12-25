@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kondo — Your Downloads, organized</title>
+    <meta
+      name="description"
+      content="Kondo is a macOS app that tags downloads and finds files with an on-device model."
+    />
+    <link rel="icon" href="/kondo-icon.svg" type="image/svg+xml" />
+    <style>
+      :root {
+        color-scheme: light;
+        --text: #111318;
+        --muted: #646a75;
+        --line: #dedfe3;
+        --button: #111318;
+        --button-text: #ffffff;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background: #f7f7f5;
+        color: var(--text);
+        font-family:
+          -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI",
+          sans-serif;
+      }
+
+      main {
+        width: min(1120px, calc(100% - 40px));
+        margin: 0 auto;
+        padding: 28px 0 48px;
+      }
+
+      nav {
+        align-items: center;
+        display: flex;
+        justify-content: space-between;
+      }
+
+      .brand {
+        align-items: center;
+        color: var(--text);
+        display: flex;
+        font-size: 17px;
+        font-weight: 650;
+        gap: 9px;
+        text-decoration: none;
+      }
+
+      .brand img {
+        display: block;
+        height: 28px;
+        width: 28px;
+      }
+
+      nav > a {
+        color: var(--muted);
+        font-size: 15px;
+        text-decoration: none;
+      }
+
+      nav > a:hover {
+        color: var(--text);
+      }
+
+      .product {
+        align-items: center;
+        display: grid;
+        gap: 56px;
+        grid-template-columns: minmax(0, 0.8fr) minmax(500px, 1fr);
+        padding: 112px 0 88px;
+      }
+
+      .hero {
+        max-width: 560px;
+      }
+
+      h1 {
+        font-size: clamp(40px, 5vw, 58px);
+        letter-spacing: -0.055em;
+        line-height: 1;
+        margin: 0 0 20px;
+      }
+
+      .lede {
+        color: var(--muted);
+        font-size: clamp(18px, 2.4vw, 21px);
+        line-height: 1.5;
+        margin: 0 0 28px;
+        max-width: 560px;
+      }
+
+      .actions {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+      }
+
+      .button {
+        background: var(--button);
+        border-radius: 8px;
+        color: var(--button-text);
+        font-size: 15px;
+        font-weight: 600;
+        padding: 11px 16px;
+        text-decoration: none;
+      }
+
+      .button:active {
+        transform: scale(0.98);
+      }
+
+      .source {
+        color: var(--text);
+        font-size: 15px;
+        font-weight: 550;
+        text-decoration: none;
+      }
+
+      .source:hover {
+        text-decoration: underline;
+      }
+
+      .meta {
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: 18px;
+      }
+
+      .screenshot {
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        box-shadow: 0 18px 55px rgba(22, 27, 34, 0.12);
+        justify-self: end;
+        margin: 0;
+        max-width: 650px;
+        overflow: hidden;
+        width: 100%;
+      }
+
+      .screenshot img {
+        display: block;
+        height: auto;
+        transform: scale(1.04);
+        width: 100%;
+      }
+
+      @media (max-width: 900px) {
+        main {
+          width: min(100% - 28px, 1120px);
+          padding-top: 20px;
+        }
+
+        .product {
+          gap: 44px;
+          grid-template-columns: 1fr;
+          padding: 64px 0 44px;
+        }
+
+        .screenshot {
+          justify-self: stretch;
+        }
+
+        .actions {
+          gap: 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav aria-label="Primary">
+        <a class="brand" href="/"><img src="/kondo-icon.svg" alt="" />Kondo</a>
+        <a href="https://github.com/nayeemrahman13/Kondo">GitHub</a>
+      </nav>
+
+      <section class="product">
+        <div class="hero">
+          <h1>Your Downloads, organized.</h1>
+          <p class="lede">
+            Kondo tags new downloads, finds files by name, tag, date, or text,
+            and filters browser upload pickers. Everything runs on your Mac.
+          </p>
+          <div class="actions">
+            <a class="button" href="https://github.com/nayeemrahman13/Kondo/releases/download/v0.4.0/Kondo.dmg">Download for macOS</a>
+            <a class="source" href="https://github.com/nayeemrahman13/Kondo">View source</a>
+          </div>
+          <p class="meta">Requires macOS 15 on Apple Silicon.</p>
+        </div>
+
+        <figure class="screenshot">
+          <img
+            src="/kondo-search.png"
+            width="650"
+            height="150"
+            alt="Kondo finding lease-scan.pdf for the query lease"
+          />
+        </figure>
+      </section>
+    </main>
+  </body>
+</html>
