@@ -3,23 +3,20 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Kondo — On-device Downloads organization for macOS</title>
+    <title>Kondo — Your Downloads, organized</title>
     <meta
       name="description"
-      content="Kondo is a 100% on-device macOS Downloads tagger and smart browser upload picker powered by Liquid AI's d1-2B decision model."
+      content="Kondo is a macOS app that tags downloads and finds files with an on-device model."
     />
     <link rel="icon" href="/kondo-icon.svg" type="image/svg+xml" />
     <style>
       :root {
-        color-scheme: dark;
-        --bg: #09111f;
-        --panel: rgba(255, 255, 255, 0.075);
-        --panel-border: rgba(255, 255, 255, 0.14);
-        --text: #f5f7fb;
-        --muted: #aebbd1;
-        --accent: #ffc78f;
-        --accent-strong: #ff9f6e;
-        --blue: #8bbdf0;
+        color-scheme: light;
+        --text: #111318;
+        --muted: #646a75;
+        --line: #dedfe3;
+        --button: #111318;
+        --button-text: #ffffff;
       }
 
       * {
@@ -28,232 +25,152 @@
 
       body {
         margin: 0;
-        min-height: 100vh;
-        font-family:
-          -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, "Segoe UI",
-          sans-serif;
+        background: #f7f7f5;
         color: var(--text);
-        background:
-          radial-gradient(circle at 20% 10%, rgba(87, 143, 205, 0.34), transparent 34rem),
-          radial-gradient(circle at 78% 18%, rgba(255, 174, 117, 0.22), transparent 30rem),
-          linear-gradient(180deg, #0c1a2e 0%, var(--bg) 58%, #050914 100%);
+        font-family:
+          -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI",
+          sans-serif;
       }
 
       main {
-        width: min(1060px, calc(100% - 40px));
+        width: min(1120px, calc(100% - 40px));
         margin: 0 auto;
-        padding: 72px 0 56px;
+        padding: 28px 0 48px;
       }
 
       nav {
-        display: flex;
         align-items: center;
+        display: flex;
         justify-content: space-between;
-        gap: 24px;
       }
 
       .brand {
-        display: flex;
         align-items: center;
-        gap: 12px;
-        font-weight: 700;
-        font-size: 22px;
-        letter-spacing: -0.03em;
+        color: var(--text);
+        display: flex;
+        font-size: 17px;
+        font-weight: 650;
+        gap: 9px;
+        text-decoration: none;
       }
 
       .brand img {
-        width: 42px;
-        height: 42px;
+        display: block;
+        height: 28px;
+        width: 28px;
       }
 
-      nav a {
+      nav > a {
         color: var(--muted);
-        text-decoration: none;
         font-size: 15px;
+        text-decoration: none;
       }
 
-      nav a:hover {
+      nav > a:hover {
         color: var(--text);
+      }
+
+      .product {
+        align-items: center;
+        display: grid;
+        gap: 56px;
+        grid-template-columns: minmax(0, 0.8fr) minmax(500px, 1fr);
+        padding: 112px 0 88px;
       }
 
       .hero {
-        display: grid;
-        grid-template-columns: minmax(0, 1.15fr) minmax(270px, 0.85fr);
-        gap: 44px;
-        align-items: center;
-        padding: 92px 0 54px;
-      }
-
-      .eyebrow {
-        color: var(--accent);
-        font-size: 14px;
-        font-weight: 700;
-        letter-spacing: 0.12em;
-        margin: 0 0 16px;
-        text-transform: uppercase;
+        max-width: 560px;
       }
 
       h1 {
-        font-size: clamp(46px, 7vw, 84px);
-        line-height: 0.94;
-        letter-spacing: -0.07em;
-        margin: 0 0 24px;
+        font-size: clamp(40px, 5vw, 58px);
+        letter-spacing: -0.055em;
+        line-height: 1;
+        margin: 0 0 20px;
       }
 
-      .hero p {
+      .lede {
         color: var(--muted);
-        font-size: clamp(18px, 2.1vw, 22px);
-        line-height: 1.55;
-        margin: 0 0 34px;
-        max-width: 720px;
+        font-size: clamp(18px, 2.4vw, 21px);
+        line-height: 1.5;
+        margin: 0 0 28px;
+        max-width: 560px;
       }
 
       .actions {
+        align-items: center;
         display: flex;
         flex-wrap: wrap;
-        gap: 14px;
+        gap: 18px;
       }
 
       .button {
-        align-items: center;
-        border-radius: 999px;
-        display: inline-flex;
-        font-weight: 700;
-        gap: 8px;
-        padding: 13px 20px;
+        background: var(--button);
+        border-radius: 8px;
+        color: var(--button-text);
+        font-size: 15px;
+        font-weight: 600;
+        padding: 11px 16px;
         text-decoration: none;
       }
 
-      .primary {
-        background: linear-gradient(135deg, var(--accent), var(--accent-strong));
-        color: #241205;
+      .button:active {
+        transform: scale(0.98);
       }
 
-      .secondary {
-        border: 1px solid var(--panel-border);
+      .source {
         color: var(--text);
-        background: rgba(255, 255, 255, 0.06);
-      }
-
-      .preview {
-        border: 1px solid var(--panel-border);
-        border-radius: 28px;
-        background: rgba(255, 255, 255, 0.07);
-        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.32);
-        overflow: hidden;
-      }
-
-      .preview-header {
-        align-items: center;
-        border-bottom: 1px solid var(--panel-border);
-        display: flex;
-        gap: 7px;
-        padding: 15px 18px;
-      }
-
-      .dot {
-        border-radius: 50%;
-        display: block;
-        height: 11px;
-        width: 11px;
-      }
-
-      .red { background: #ff665f; }
-      .yellow { background: #ffc75d; }
-      .green { background: #44d07b; }
-
-      .search-row {
-        margin: 22px;
-        border: 1px solid rgba(255, 255, 255, 0.18);
-        border-radius: 16px;
-        padding: 15px 17px;
-        color: var(--blue);
-        background: rgba(6, 12, 24, 0.48);
-      }
-
-      .file-row {
-        align-items: center;
-        border-top: 1px solid rgba(255, 255, 255, 0.08);
-        display: flex;
-        gap: 13px;
-        margin: 0 22px;
-        padding: 15px 2px;
-      }
-
-      .file-row:last-child {
-        margin-bottom: 18px;
-      }
-
-      .file-icon {
-        align-items: center;
-        border-radius: 11px;
-        display: flex;
-        font-size: 10px;
-        font-weight: 800;
-        letter-spacing: 0.04em;
-        height: 36px;
-        justify-content: center;
-        width: 36px;
-        background: rgba(255, 255, 255, 0.1);
-      }
-
-      .file-row strong {
-        display: block;
         font-size: 15px;
+        font-weight: 550;
+        text-decoration: none;
       }
 
-      .file-row span {
+      .source:hover {
+        text-decoration: underline;
+      }
+
+      .meta {
         color: var(--muted);
-        display: block;
         font-size: 13px;
-        margin-top: 3px;
+        margin-top: 18px;
       }
 
-      .features {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 16px;
-        margin-top: 26px;
-      }
-
-      .card {
-        border: 1px solid var(--panel-border);
-        border-radius: 22px;
-        background: var(--panel);
-        padding: 22px;
-      }
-
-      .card h2 {
-        font-size: 19px;
-        letter-spacing: -0.02em;
-        margin: 0 0 10px;
-      }
-
-      .card p {
-        color: var(--muted);
-        font-size: 15px;
-        line-height: 1.55;
+      .screenshot {
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        box-shadow: 0 18px 55px rgba(22, 27, 34, 0.12);
+        justify-self: end;
         margin: 0;
+        max-width: 650px;
+        overflow: hidden;
+        width: 100%;
       }
 
-      footer {
-        color: var(--muted);
-        font-size: 14px;
-        padding-top: 56px;
+      .screenshot img {
+        display: block;
+        height: auto;
+        transform: scale(1.04);
+        width: 100%;
       }
 
-      @media (max-width: 780px) {
+      @media (max-width: 900px) {
         main {
-          padding-top: 42px;
+          width: min(100% - 28px, 1120px);
+          padding-top: 20px;
         }
 
-        .hero,
-        .features {
+        .product {
+          gap: 44px;
           grid-template-columns: 1fr;
+          padding: 64px 0 44px;
         }
 
-        .hero {
-          padding-top: 62px;
+        .screenshot {
+          justify-self: stretch;
+        }
+
+        .actions {
+          gap: 14px;
         }
       }
     </style>
@@ -261,50 +178,33 @@
   <body>
     <main>
       <nav aria-label="Primary">
-        <div class="brand"><img src="/kondo-icon.svg" alt="" />Kondo</div>
+        <a class="brand" href="/"><img src="/kondo-icon.svg" alt="" />Kondo</a>
         <a href="https://github.com/nayeemrahman13/Kondo">GitHub</a>
       </nav>
 
-      <section class="hero">
-        <div>
-          <p class="eyebrow">100% on-device for macOS</p>
-          <h1>Downloads that organize themselves.</h1>
-          <p>
-            Kondo tags downloads, finds the file a browser upload picker needs,
-            and flags sensitive documents locally with Liquid AI's d1-2B decision
-            model. No cloud APIs, no file uploads, and no per-file bill.
+      <section class="product">
+        <div class="hero">
+          <h1>Your Downloads, organized.</h1>
+          <p class="lede">
+            Kondo tags files and finds what you mean with an on-device model.
+            Nothing leaves your Mac.
           </p>
           <div class="actions">
-            <a class="button primary" href="https://github.com/nayeemrahman13/Kondo/releases/download/v0.4.0/Kondo.dmg">Download for macOS</a>
-            <a class="button secondary" href="https://github.com/nayeemrahman13/Kondo">View source</a>
+            <a class="button" href="https://github.com/nayeemrahman13/Kondo/releases/download/v0.4.0/Kondo.dmg">Download for macOS</a>
+            <a class="source" href="https://github.com/nayeemrahman13/Kondo">View source</a>
           </div>
+          <p class="meta">Requires macOS 15 on Apple Silicon.</p>
         </div>
 
-        <div class="preview" aria-label="Kondo file finder preview">
-          <div class="preview-header"><span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span></div>
-          <div class="search-row">lease agreement</div>
-          <div class="file-row"><div class="file-icon">PDF</div><div><strong>lease-scan.pdf</strong><span>Finance &amp; Legal · Needs Action</span></div></div>
-          <div class="file-row"><div class="file-icon">PDF</div><div><strong>rental-application.pdf</strong><span>Documents · Indexed locally</span></div></div>
-          <div class="file-row"><div class="file-icon">TXT</div><div><strong>apartment-notes.txt</strong><span>Documents · Modified yesterday</span></div></div>
-        </div>
+        <figure class="screenshot">
+          <img
+            src="/kondo-search.png"
+            width="650"
+            height="150"
+            alt="Kondo finding lease-scan.pdf for the query apartment stuff"
+          />
+        </figure>
       </section>
-
-      <section class="features" aria-label="Features">
-        <article class="card">
-          <h2>Local decisions</h2>
-          <p>Text, OCR, thumbnails, metadata, and confidence scores stay on your Mac. Sensitive files are flagged without leaving the device.</p>
-        </article>
-        <article class="card">
-          <h2>Finder tagging</h2>
-          <p>Apply multi-label Finder tags automatically, keep Downloads flat, and undo every action from a local operation ledger.</p>
-        </article>
-        <article class="card">
-          <h2>Upload assistance</h2>
-          <p>Find the right resume, receipt, contract, or screenshot when a browser upload dialog asks for it.</p>
-        </article>
-      </section>
-
-      <footer>Requires macOS 15 or later on Apple Silicon. Kondo is open source.</footer>
     </main>
   </body>
 </html>
