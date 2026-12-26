@@ -51,8 +51,9 @@ final class KondoAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             MainActor.assumeIsolated { self.finishQuit() }
         }
         RunLoop.main.add(timeout, forMode: .modalPanel)
-        Task.detached { [self, engine = state.engine] in
+        Task.detached { [self, engine = state.engine, embeddingEngine = state.embeddingEngine] in
             await engine.shutdown()
+            await embeddingEngine.shutdown()
             RunLoop.main.perform(inModes: [.modalPanel]) {
                 MainActor.assumeIsolated { self.finishQuit() }
             }

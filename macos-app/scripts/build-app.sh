@@ -146,12 +146,55 @@ ${SPARKLE_PLIST_BLOCK}
 </plist>
 EOF
 
-# Bundle llama-server so the installed app doesn't depend on Homebrew.
+# Bundle llama-server so the installed app doesn't depend on Homebrew. EmbeddingGemma
+# and /v1/systemone need llama.cpp b13656 or newer; older Homebrew builds can crash
+# while loading the embedding model.
+LLAMA_CPP_MIN_BUILD=13656
+LLAMA_CPP_ARCHIVE_URL="https://github.com/ggml-org/llama.cpp/releases/download/b13656/llama-b13656-bin-macos-arm64.tar.gz"
+LLAMA_CPP_ARCHIVE_SHA256="4b1d5e8023ec516558b4bb900bee3c2746a64fb86d8c606c54034f05ca635013"
 LLAMA_SERVER_SRC=""
-if [[ -x "/opt/homebrew/bin/llama-server" ]]; then
-    LLAMA_SERVER_SRC="/opt/homebrew/bin/llama-server"
-elif command -v llama-server >/dev/null 2>&1; then
-    LLAMA_SERVER_SRC="$(command -v llama-server)"
+USING_PINNED_LLAMA=false
+
+llama_build_number() {
+    { "$1" --version 2>&1 || true; } | sed -n '1s/.*build \([0-9][0-9]*\).*/\1/p'
+}
+
+if [[ -n "${KONDO_LLAMA_SERVER:-}" && -x "${KONDO_LLAMA_SERVER}" ]]; then
+    LLAMA_SERVER_SRC="${KONDO_LLAMA_SERVER}"
+else
+    for candidate in "/opt/homebrew/bin/llama-server" "/usr/local/bin/llama-server" "$(command -v llama-server 2>/dev/null || true)"; do
+        if [[ -n "${candidate}" && -x "${candidate}" ]]; then
+            build_number="$(llama_build_number "${candidate}")"
+            if [[ -n "${build_number}" && "${build_number}" -ge "${LLAMA_CPP_MIN_BUILD}" ]]; then
+                LLAMA_SERVER_SRC="${candidate}"
+                break
+            fi
+        fi
+    done
+fi
+
+if [[ -z "${LLAMA_SERVER_SRC}" ]]; then
+    PINNED_DIR="${APP_ROOT}/.build/llama.cpp-b13656"
+    PINNED_EXTRACT_DIR="${PINNED_DIR}/llama-b13656"
+    PINNED_SERVER="${PINNED_EXTRACT_DIR}/llama-server"
+    PINNED_COMPLETE="${PINNED_DIR}/.complete-b13656"
+    if [[ ! -x "${PINNED_SERVER}" || ! -f "${PINNED_COMPLETE}" ]]; then
+        echo "==> Downloading pinned llama.cpp b13656..."
+        mkdir -p "${PINNED_DIR}"
+        rm -rf "${PINNED_DIR}/.extract.tmp"
+        rm -f "${PINNED_DIR}/llama.tar.gz.tmp"
+        curl -L --fail --silent --show-error -o "${PINNED_DIR}/llama.tar.gz.tmp" "${LLAMA_CPP_ARCHIVE_URL}"
+        echo "${LLAMA_CPP_ARCHIVE_SHA256}  ${PINNED_DIR}/llama.tar.gz.tmp" | shasum -a 256 -c -
+        mkdir -p "${PINNED_DIR}/.extract.tmp"
+        tar -xzf "${PINNED_DIR}/llama.tar.gz.tmp" -C "${PINNED_DIR}/.extract.tmp"
+        test -x "${PINNED_DIR}/.extract.tmp/llama-b13656/llama-server"
+        rm -rf "${PINNED_EXTRACT_DIR}"
+        mv "${PINNED_DIR}/.extract.tmp/llama-b13656" "${PINNED_EXTRACT_DIR}"
+        touch "${PINNED_COMPLETE}"
+        rm -rf "${PINNED_DIR}/.extract.tmp" "${PINNED_DIR}/llama.tar.gz.tmp" "${PINNED_DIR}/llama.tar.gz"
+    fi
+    LLAMA_SERVER_SRC="${PINNED_SERVER}"
+    USING_PINNED_LLAMA=true
 fi
 
 if [[ -n "${LLAMA_SERVER_SRC}" ]]; then
@@ -160,20 +203,23 @@ if [[ -n "${LLAMA_SERVER_SRC}" ]]; then
     cp "${LLAMA_SERVER_SRC}" "${HELPERS_DIR}/llama-server"
     chmod 755 "${HELPERS_DIR}/llama-server"
 
-    # Copy ggml dynamic backend plugins (*.so for Metal / Apple Silicon CPU / BLAS) if present
-    for backend_dir in "/opt/homebrew/opt/ggml/libexec" "/usr/local/opt/ggml/libexec"; do
-        if [[ -d "${backend_dir}" ]]; then
-            for plugin in "${backend_dir}"/*.so; do
-                if [[ -f "${plugin}" ]]; then
-                    cp "${plugin}" "${HELPERS_DIR}/$(basename "${plugin}")"
-                    chmod 755 "${HELPERS_DIR}/$(basename "${plugin}")"
-                fi
-            done
-        fi
-    done
+    # Copy ggml dynamic backend plugins for Homebrew builds. The pinned upstream
+    # distribution uses versioned dylib backends instead; mixing in older plugins breaks it.
+    if [[ "${USING_PINNED_LLAMA}" != true ]]; then
+        for backend_dir in "/opt/homebrew/opt/ggml/libexec" "/usr/local/opt/ggml/libexec"; do
+            if [[ -d "${backend_dir}" ]]; then
+                for plugin in "${backend_dir}"/*.so; do
+                    if [[ -f "${plugin}" ]]; then
+                        cp "${plugin}" "${HELPERS_DIR}/$(basename "${plugin}")"
+                        chmod 755 "${HELPERS_DIR}/$(basename "${plugin}")"
+                    fi
+                done
+            fi
+        done
+    fi
 
     # Recursively bundle all non-system dylibs and rewrite to @loader_path/
-    python3 - "${HELPERS_DIR}" <<'PY'
+    python3 - "${HELPERS_DIR}" "$(dirname "${LLAMA_SERVER_SRC}")" <<'PY'
 from __future__ import annotations
 
 import os
@@ -184,7 +230,9 @@ from collections import deque
 from pathlib import Path
 
 helpers_dir = Path(sys.argv[1])
+llama_source_dir = Path(sys.argv[2]).resolve()
 search_dirs = [
+    llama_source_dir,
     Path("/opt/homebrew/opt/llama.cpp/lib"),
     Path("/opt/homebrew/opt/ggml/lib"),
     Path("/opt/homebrew/opt/libomp/lib"),
@@ -220,7 +268,7 @@ queue: deque[tuple[Path, Path | None]] = deque()
 processed: set[str] = set()
 for item in sorted(helpers_dir.iterdir()):
     if item.is_file():
-        queue.append((item, Path("/opt/homebrew/opt/llama.cpp/lib")))
+        queue.append((item, llama_source_dir))
 
 copied_names: set[str] = {p.name for p in helpers_dir.iterdir() if p.is_file()}
 
