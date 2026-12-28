@@ -18,6 +18,20 @@ Training was worth it as a prototype: the 24 MB trained int8 model reached 0.953
 | BAAI/bge-reranker-base | 0.917 | 0.990 | 0.980 | 0.967 |
 | d1-2B-Q4_K_M-systemone-current-app | 0.729 | 1.000 | 0.960 | 1.000 |
 
+## First-file outcome on the exact d1 comparison subset
+
+Top-1 is strict: the first file must be the synthetic exact target (label 4). MRR and MAP treat strong (label 3) and exact (label 4) files as acceptable; because every case includes a strong near-duplicate, MRR can be 1.000 even when the exact target is not first. Wrong-first here means the first file is irrelevant, weak, or partial (labels 0-2).
+
+| Model | Exact first | Strong first | Wrong first |
+| --- | ---: | ---: | ---: |
+| trained-kondo-minilm-int8-onnx | 42/48 (0.875) | 3/48 (0.062) | 3/48 (0.062) |
+| trained-kondo-minilm-fp32-onnx | 44/48 (0.917) | 2/48 (0.042) | 2/48 (0.042) |
+| trained-kondo-minilm-pytorch | 44/48 (0.917) | 2/48 (0.042) | 2/48 (0.042) |
+| cross-encoder/ms-marco-MiniLM-L6-v2 | 43/48 (0.896) | 3/48 (0.062) | 2/48 (0.042) |
+| cross-encoder/ms-marco-MiniLM-L6-v2-int8-perchannel-onnx | 42/48 (0.875) | 3/48 (0.062) | 3/48 (0.062) |
+| BAAI/bge-reranker-base | 44/48 (0.917) | 3/48 (0.062) | 1/48 (0.021) |
+| d1-2B-Q4_K_M-systemone-current-app | 35/48 (0.729) | 13/48 (0.271) | 0/48 (0.000) |
+
 ## Full 192-case quality and warm speed
 
 | Model | Top-1 | MRR | nDCG | Median ms/query (6 candidates) | p95 ms/query | Size |
