@@ -293,6 +293,15 @@ def make_query(kind: str, rng: random.Random, split: str, upload: bool) -> str:
     return template.format(phrase=phrase, article=ARTICLE[kind])
 
 
+def instantiate_distinct_entity(kind: str, rng: random.Random, vocab: dict[str, list[str]], *, excluded: str,
+                                year: int) -> Candidate:
+    for _ in range(64):
+        candidate = instantiate(kind, rng, vocab, entity=rng.choice(vocab["companies"]), year=year)
+        if candidate.entity != excluded:
+            return candidate
+    raise RuntimeError(f"could not generate a distinct {kind} entity")
+
+
 def make_case(idx: int, scenario: str, target_kind: str, negative_kinds: list[str], rng: random.Random,
               vocab: dict[str, list[str]], split: str) -> Case:
     entity = rng.choice(vocab["companies"])
@@ -307,7 +316,7 @@ def make_case(idx: int, scenario: str, target_kind: str, negative_kinds: list[st
     strong.label = 3
 
     wrong_year = max(2022, target.year - rng.choice([1, 2]))
-    same_kind = instantiate(target_kind, rng, vocab, entity=rng.choice(vocab["companies"]), year=wrong_year)
+    same_kind = instantiate_distinct_entity(target_kind, rng, vocab, excluded=target.entity, year=wrong_year)
     same_kind.label = 2
 
     adjacent = instantiate(negative_kinds[0], rng, vocab, entity=entity, year=year)
