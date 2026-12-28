@@ -1,0 +1,164 @@
+"""Fine-tune a MiniLM cross-encoder on synthetic Kondo file/request pairs."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.nn.utils import clip_grad_norm_
+from transformers import AutoModelForSequenceClassification, AutoTokenizer, get_linear_schedule_with_warmup
+
+from common import load_cases, pair_texts, ranking_metrics
+
+
+def flatten(cases):
+    rows = []
+    for case in cases:
+        queries, documents = pair_texts(case)
+        for candidate, query, document in zip(case["candidates"], queries, documents):
+            rows.append({
+                "case_id": case["case_id"],
+                "query": query,
+                "document": document,
+                "label": float(candidate["label"]) / 4.0,
+            })
+    return rows
+
+
+def tokenize_batch(tokenizer, rows, max_length):
+    encoded = tokenizer(
+        [row["query"] for row in rows],
+        [row["document"] for row in rows],
+        padding=True,
+        truncation=True,
+        max_length=max_length,
+        return_tensors="pt",
+    )
+    labels = torch.tensor([row["label"] for row in rows], dtype=torch.float32)
+    return encoded, labels
+
+
+@torch.no_grad()
+def predict_torch(model, tokenizer, cases, batch_size=12, max_length=160):
+    model.eval()
+    rows = {}
+    for case in cases:
+        queries, documents = pair_texts(case)
+        scores = []
+        for start in range(0, len(queries), batch_size):
+            encoded = tokenizer(
+                queries[start:start + batch_size], documents[start:start + batch_size],
+                padding=True, truncation=True, max_length=max_length, return_tensors="pt",
+            )
+            logits = model(**encoded).logits.squeeze(-1)
+            scores.extend(float(x) for x in logits.cpu())
+        rows[case["case_id"]] = scores
+    return rows
+
+
+def evaluate_rows(model, tokenizer, cases, max_length):
+    scores = predict_torch(model, tokenizer, cases, max_length=max_length)
+    return ranking_metrics(cases, scores)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, default=Path("training/file_ranker/data"))
+    parser.add_argument("--output", type=Path, default=Path("training/file_ranker/artifacts/trained"))
+    parser.add_argument("--base-model", default="cross-encoder/ms-marco-MiniLM-L6-v2")
+    parser.add_argument("--epochs", type=float, default=2.0)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--max-length", type=int, default=160)
+    parser.add_argument("--lr", type=float, default=2e-5)
+    parser.add_argument("--seed", type=int, default=20261227)
+    parser.add_argument("--max-train-cases", type=int, default=0)
+    args = parser.parse_args()
+
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+
+    train_cases = load_cases(args.data / "train.jsonl")
+    if args.max_train_cases:
+        train_cases = train_cases[:args.max_train_cases]
+    validation_cases = load_cases(args.data / "validation.jsonl")
+    train_rows = flatten(train_cases)
+
+    tokenizer = AutoTokenizer.from_pretrained(args.base_model)
+    model = AutoModelForSequenceClassification.from_pretrained(args.base_model, num_labels=1)
+    model.train()
+
+    steps_per_epoch = math.ceil(len(train_rows) / args.batch_size)
+    total_steps = max(1, int(steps_per_epoch * args.epochs))
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+    scheduler = get_linear_schedule_with_warmup(optimizer, int(total_steps * 0.08), total_steps)
+    loss_fn = torch.nn.MSELoss()
+
+    started = time.time()
+    best_metric = -1.0
+    best_state = None
+    history = []
+    completed_steps = 0
+    epoch = 0
+    while completed_steps < total_steps:
+        epoch += 1
+        random.shuffle(train_rows)
+        for start in range(0, len(train_rows), args.batch_size):
+            if completed_steps >= total_steps:
+                break
+            batch = train_rows[start:start + args.batch_size]
+            encoded, labels = tokenize_batch(tokenizer, batch, args.max_length)
+            optimizer.zero_grad(set_to_none=True)
+            logits = model(**encoded).logits.squeeze(-1)
+            loss = loss_fn(logits, labels)
+            loss.backward()
+            clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            scheduler.step()
+            completed_steps += 1
+            if completed_steps % 50 == 0 or completed_steps == total_steps:
+                print(f"step {completed_steps}/{total_steps} loss={loss.item():.4f}", flush=True)
+
+        metrics = evaluate_rows(model, tokenizer, validation_cases, args.max_length)
+        record = {"epoch": epoch, "completed_steps": completed_steps, **metrics}
+        history.append(record)
+        print("validation " + json.dumps(record, sort_keys=True), flush=True)
+        if metrics["ndcg"] > best_metric:
+            best_metric = metrics["ndcg"]
+            best_state = {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
+        model.train()
+
+    if best_state is not None:
+        model.load_state_dict(best_state)
+    args.output.mkdir(parents=True, exist_ok=True)
+    model.save_pretrained(args.output, safe_serialization=True)
+    tokenizer.save_pretrained(args.output)
+    elapsed = time.time() - started
+    final_validation = evaluate_rows(model, tokenizer, validation_cases, args.max_length)
+    metadata = {
+        "base_model": args.base_model,
+        "train_cases": len(train_cases),
+        "train_pairs": len(train_rows),
+        "validation_cases": len(validation_cases),
+        "epochs_requested": args.epochs,
+        "optimizer_steps": completed_steps,
+        "batch_size": args.batch_size,
+        "max_length": args.max_length,
+        "learning_rate": args.lr,
+        "seed": args.seed,
+        "train_seconds": round(elapsed, 3),
+        "validation": final_validation,
+        "history": history,
+    }
+    (args.output / "training_metrics.json").write_text(json.dumps(metadata, indent=2, sort_keys=True), encoding="utf-8")
+    print(json.dumps(metadata, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

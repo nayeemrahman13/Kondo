@@ -1,0 +1,43 @@
+{
+  "base_model": "cross-encoder/ms-marco-MiniLM-L6-v2",
+  "batch_size": 16,
+  "epochs_requested": 2.0,
+  "history": [
+    {
+      "cases": 128,
+      "completed_steps": 300,
+      "epoch": 1,
+      "map": 0.935546875,
+      "mrr": 0.9453125,
+      "ndcg": 0.9655100140291022,
+      "positive_rate": 0.3333333333333333,
+      "top1": 0.84375
+    },
+    {
+      "cases": 128,
+      "completed_steps": 600,
+      "epoch": 2,
+      "map": 0.9446614583333334,
+      "mrr": 0.97265625,
+      "ndcg": 0.9811106423516996,
+      "positive_rate": 0.3333333333333333,
+      "top1": 0.9375
+    }
+  ],
+  "learning_rate": 2e-05,
+  "max_length": 160,
+  "optimizer_steps": 600,
+  "seed": 20261227,
+  "train_cases": 800,
+  "train_pairs": 4800,
+  "train_seconds": 612.131,
+  "validation": {
+    "cases": 128,
+    "map": 0.9446614583333334,
+    "mrr": 0.97265625,
+    "ndcg": 0.9811106423516996,
+    "positive_rate": 0.3333333333333333,
+    "top1": 0.9375
+  },
+  "validation_cases": 128
+}
