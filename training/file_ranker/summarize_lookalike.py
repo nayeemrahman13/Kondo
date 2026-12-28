@@ -208,9 +208,14 @@ def main() -> None:
     acceptable_note = (
         f"Exact-or-strong first was {trained['exact_first'] + trained['strong_first']}/{len(cases)} for the retrained model, "
         f"{previous['exact_first'] + previous['strong_first']}/{len(cases)} for the prior small model, and "
-        f"{d1_row['exact_first'] + d1_row['strong_first']}/{len(cases)} for d1. The small strict-top-1 decrease is therefore "
-        "ordering between positive near-duplicates, not wrong files first."
+        f"{d1_row['exact_first'] + d1_row['strong_first']}/{len(cases)} for d1."
     )
+    if top1_delta < 0:
+        acceptable_note += " The small strict-top-1 decrease is therefore ordering between positive near-duplicates, not wrong files first."
+    elif top1_delta > 0:
+        acceptable_note += f" Strict exact-file top-1 also rose by {top1_delta:.3f}; remaining exact/strong differences are ordering between positive near-duplicates, not wrong files first."
+    else:
+        acceptable_note += " Remaining exact/strong differences are ordering between positive near-duplicates, not wrong files first."
     lines += [
         "",
         acceptable_note,
