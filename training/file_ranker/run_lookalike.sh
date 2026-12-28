@@ -13,6 +13,8 @@ $PYTHON training/file_ranker/train.py \
   --case-batch-size 4 \
   --select-metric mrr \
   --positive-pair-weight 1 \
+  --pair-margin 0.5 \
+  --hard-pair-weight 8 \
   --epochs 2
 $PYTHON training/file_ranker/export_onnx.py \
   --input training/file_ranker/artifacts/trained-lookalike \
