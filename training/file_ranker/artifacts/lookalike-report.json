@@ -1,0 +1,464 @@
+{
+  "best_existing_model": "cross-encoder/ms-marco-MiniLM-L6-v2",
+  "cases": 192,
+  "exact_train_test_pair_overlap": 0,
+  "markdown_table": "# Kondo close-lookalike retraining report\n\n## Verdict\n\nRetraining helped on the unseen close-lookalike test: wrong-first fell from 21 to 0 of 192, while MRR rose by 0.055; strict exact-file top-1 changed by -0.016. These cases are synthetic, so shadow validation is still required before replacing d1.\n\n## Quality on unseen close-lookalike cases\n\nTop-1 is strict exact-file correctness. MRR/MAP count strong (label 3) and exact (label 4) files as acceptable. Wrong-first means the first file is irrelevant, weak, or partial (labels 0-2).\n\n| Model | Top-1 | MRR | nDCG | MAP | Exact first | Strong first | Wrong first | Median ms/query | Size |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n| trained-lookalike-minilm-int8-onnx | 0.870 | 1.000 | 0.980 | 0.996 | 167/192 | 25/192 | 0/192 | 37 | 24 MB |\n| trained-lookalike-minilm-fp32-onnx | 0.870 | 1.000 | 0.980 | 0.996 | 167/192 | 25/192 | 0/192 | 20 | 92 MB |\n| trained-lookalike-minilm-pytorch | 0.870 | 1.000 | 0.980 | 0.996 | 167/192 | 25/192 | 0/192 | 30 | 92 MB |\n| cross-encoder/ms-marco-MiniLM-L6-v2 | 0.724 | 0.893 | 0.931 | 0.872 | 139/192 | 12/192 | 41/192 | 30 | 91 MB |\n| previous-kondo-minilm-int8-onnx | 0.885 | 0.945 | 0.961 | 0.893 | 170/192 | 1/192 | 21/192 | 36 | 24 MB |\n| cross-encoder/ms-marco-MiniLM-L6-v2-int8-perchannel-onnx | 0.719 | 0.893 | 0.931 | 0.874 | 138/192 | 13/192 | 41/192 | 37 | 24 MB |\n| BAAI/bge-reranker-base | 0.688 | 0.859 | 0.917 | 0.841 | 132/192 | 6/192 | 54/192 | 194 | 1112 MB |\n| d1-2B-Q4_K_M-systemone-current-app | 0.880 | 0.995 | 0.978 | 0.993 | 169/192 | 21/192 | 2/192 | 2001 | 1100 MB |\n\nExact-or-strong first was 192/192 for the retrained model, 171/192 for the prior small model, and 190/192 for d1. The small strict-top-1 decrease is therefore ordering between positive near-duplicates, not wrong files first.\n\n## Wrong-first by close-lookalike scenario\n\n| Scenario | New wrong | Previous wrong | Best existing wrong | d1 wrong | New top-1 | Previous top-1 |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n| boarding_pass_close_itinerary | 0/24 | 0/24 | 0/24 | 0/24 | 1.000 | 1.000 |\n| lease_close_signed_contract | 0/24 | 11/24 | 0/24 | 0/24 | 1.000 | 0.500 |\n| medical_bill_close_eob | 0/24 | 0/24 | 0/24 | 0/24 | 1.000 | 1.000 |\n| paid_invoice_close_unpaid | 0/24 | 7/24 | 9/24 | 0/24 | 0.583 | 0.708 |\n| receipt_close_paid_invoice | 0/24 | 0/24 | 0/24 | 1/24 | 1.000 | 1.000 |\n| signed_contract_close_lease | 0/24 | 0/24 | 12/24 | 0/24 | 1.000 | 1.000 |\n| signed_contract_close_unsigned | 0/24 | 0/24 | 12/24 | 1/24 | 1.000 | 1.000 |\n| unpaid_invoice_close_paid | 0/24 | 3/24 | 8/24 | 0/24 | 0.375 | 0.875 |\n\n## Residual wrong-first examples for the retrained model\n\nNone in the held-out close-lookalike set.\n\n## Original-distribution regression check\n\n| Model | Top-1 | MRR | nDCG | Wrong first |\n| --- | ---: | ---: | ---: | ---: |\n| trained-lookalike-minilm-int8-onnx | 0.917 | 1.000 | 0.987 | 0/192 |\n| trained-lookalike-minilm-fp32-onnx | 0.932 | 1.000 | 0.990 | 0/192 |\n| trained-lookalike-minilm-pytorch | 0.932 | 1.000 | 0.990 | 0/192 |\n| cross-encoder/ms-marco-MiniLM-L6-v2 | 0.859 | 0.964 | 0.971 | 14/192 |\n| previous-kondo-minilm-int8-onnx | 0.953 | 0.990 | 0.988 | 4/192 |\n| cross-encoder/ms-marco-MiniLM-L6-v2-int8-perchannel-onnx | 0.844 | 0.961 | 0.968 | 15/192 |\n| BAAI/bge-reranker-base | 0.859 | 0.971 | 0.970 | 11/192 |\n\n## Data separation and training\n\n- The lookalike test uses the disjoint test people/company/airline vocabularies and test-only request templates. Exact query/candidate pair overlap with lookalike training data: 0.\n- Training combined the original synthetic distribution with contrastive close-lookalike cases and a weighted positive-vs-negative pairwise margin loss. Validation cases were held out from training.\n- The comparison above scores every model on exactly the same held-out cases. d1 uses the exact pinned GGUF and the same batched `/v1/systemone` payload shape as Kondo's current `CandidateReranker.swift` path.\n- Boat usage for this follow-up: 1.89 default-size hours (6795 normalized seconds).",
+  "residual_wrong_first": [],
+  "rows": [
+    {
+      "exact_first": 167,
+      "median_ms_per_query": 36.83799200007343,
+      "metrics": {
+        "cases": 192,
+        "map": 0.9956597222222222,
+        "mrr": 1.0,
+        "ndcg": 0.9799413233339113,
+        "pairwise_accuracy": 0.9681818181818181,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.8697916666666666
+      },
+      "model": "trained-lookalike-minilm-int8-onnx",
+      "model_bytes": 24124283,
+      "p95_ms_per_query": 47.72773900003813,
+      "strong_first": 25,
+      "wrong_first": 0
+    },
+    {
+      "exact_first": 167,
+      "median_ms_per_query": 19.692448000114382,
+      "metrics": {
+        "cases": 192,
+        "map": 0.9956597222222222,
+        "mrr": 1.0,
+        "ndcg": 0.9799444983666127,
+        "pairwise_accuracy": 0.9678030303030303,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.8697916666666666
+      },
+      "model": "trained-lookalike-minilm-fp32-onnx",
+      "model_bytes": 91945749,
+      "p95_ms_per_query": 27.514304999840533,
+      "strong_first": 25,
+      "wrong_first": 0
+    },
+    {
+      "exact_first": 167,
+      "median_ms_per_query": 29.93457299999136,
+      "metrics": {
+        "cases": 192,
+        "map": 0.9956597222222222,
+        "mrr": 1.0,
+        "ndcg": 0.9799444983666127,
+        "pairwise_accuracy": 0.9678030303030303,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.8697916666666666
+      },
+      "model": "trained-lookalike-minilm-pytorch",
+      "model_bytes": 91813826,
+      "p95_ms_per_query": 43.17507199993997,
+      "strong_first": 25,
+      "wrong_first": 0
+    },
+    {
+      "exact_first": 139,
+      "median_ms_per_query": 30.005607000020973,
+      "metrics": {
+        "cases": 192,
+        "map": 0.8723958333333334,
+        "mrr": 0.8932291666666666,
+        "ndcg": 0.930745660157262,
+        "pairwise_accuracy": 0.8992424242424243,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.7239583333333334
+      },
+      "model": "cross-encoder/ms-marco-MiniLM-L6-v2",
+      "model_bytes": 90854404,
+      "p95_ms_per_query": 37.909999000021344,
+      "strong_first": 12,
+      "wrong_first": 41
+    },
+    {
+      "exact_first": 170,
+      "median_ms_per_query": 35.56171899981564,
+      "metrics": {
+        "cases": 192,
+        "map": 0.8927951388888888,
+        "mrr": 0.9453125,
+        "ndcg": 0.9614066761349617,
+        "pairwise_accuracy": 0.9117424242424242,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.8854166666666666
+      },
+      "model": "previous-kondo-minilm-int8-onnx",
+      "model_bytes": 24018153,
+      "p95_ms_per_query": 47.53016700033186,
+      "strong_first": 1,
+      "wrong_first": 21
+    },
+    {
+      "exact_first": 138,
+      "median_ms_per_query": 37.417904999983875,
+      "metrics": {
+        "cases": 192,
+        "map": 0.8736979166666666,
+        "mrr": 0.8932291666666666,
+        "ndcg": 0.9312458106179377,
+        "pairwise_accuracy": 0.9003787878787879,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.71875
+      },
+      "model": "cross-encoder/ms-marco-MiniLM-L6-v2-int8-perchannel-onnx",
+      "model_bytes": 24110966,
+      "p95_ms_per_query": 48.653713000021526,
+      "strong_first": 13,
+      "wrong_first": 41
+    },
+    {
+      "exact_first": 132,
+      "median_ms_per_query": 193.87168599996585,
+      "metrics": {
+        "cases": 192,
+        "map": 0.8411458333333334,
+        "mrr": 0.859375,
+        "ndcg": 0.9166632216140712,
+        "pairwise_accuracy": 0.8647727272727272,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.6875
+      },
+      "model": "BAAI/bge-reranker-base",
+      "model_bytes": 1112177668,
+      "p95_ms_per_query": 260.346273000323,
+      "strong_first": 6,
+      "wrong_first": 54
+    },
+    {
+      "exact_first": 169,
+      "median_ms_per_query": 2000.5572850000135,
+      "metrics": {
+        "cases": 192,
+        "map": 0.9926215277777778,
+        "mrr": 0.9947916666666666,
+        "ndcg": 0.9782571365879741,
+        "pairwise_accuracy": 0.9265151515151515,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.8802083333333334
+      },
+      "model": "d1-2B-Q4_K_M-systemone-current-app",
+      "model_bytes": 1099629888,
+      "p95_ms_per_query": 2172.1054659997208,
+      "strong_first": 21,
+      "wrong_first": 2
+    }
+  ],
+  "scenario_rows": [
+    {
+      "cases": 24,
+      "models": {
+        "cross-encoder/ms-marco-MiniLM-L6-v2": {
+          "mrr": 1.0,
+          "top1": 0.7916666666666666,
+          "wrong_first": 0
+        },
+        "d1-2B-Q4_K_M-systemone-current-app": {
+          "mrr": 1.0,
+          "top1": 0.875,
+          "wrong_first": 0
+        },
+        "previous-kondo-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        },
+        "trained-lookalike-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        }
+      },
+      "scenario": "boarding_pass_close_itinerary"
+    },
+    {
+      "cases": 24,
+      "models": {
+        "cross-encoder/ms-marco-MiniLM-L6-v2": {
+          "mrr": 1.0,
+          "top1": 0.8333333333333334,
+          "wrong_first": 0
+        },
+        "d1-2B-Q4_K_M-systemone-current-app": {
+          "mrr": 1.0,
+          "top1": 0.7083333333333334,
+          "wrong_first": 0
+        },
+        "previous-kondo-minilm-int8-onnx": {
+          "mrr": 0.7708333333333334,
+          "top1": 0.5,
+          "wrong_first": 11
+        },
+        "trained-lookalike-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        }
+      },
+      "scenario": "lease_close_signed_contract"
+    },
+    {
+      "cases": 24,
+      "models": {
+        "cross-encoder/ms-marco-MiniLM-L6-v2": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        },
+        "d1-2B-Q4_K_M-systemone-current-app": {
+          "mrr": 1.0,
+          "top1": 0.875,
+          "wrong_first": 0
+        },
+        "previous-kondo-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        },
+        "trained-lookalike-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        }
+      },
+      "scenario": "medical_bill_close_eob"
+    },
+    {
+      "cases": 24,
+      "models": {
+        "cross-encoder/ms-marco-MiniLM-L6-v2": {
+          "mrr": 0.8125,
+          "top1": 0.625,
+          "wrong_first": 9
+        },
+        "d1-2B-Q4_K_M-systemone-current-app": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        },
+        "previous-kondo-minilm-int8-onnx": {
+          "mrr": 0.8541666666666666,
+          "top1": 0.7083333333333334,
+          "wrong_first": 7
+        },
+        "trained-lookalike-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 0.5833333333333334,
+          "wrong_first": 0
+        }
+      },
+      "scenario": "paid_invoice_close_unpaid"
+    },
+    {
+      "cases": 24,
+      "models": {
+        "cross-encoder/ms-marco-MiniLM-L6-v2": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        },
+        "d1-2B-Q4_K_M-systemone-current-app": {
+          "mrr": 0.9791666666666666,
+          "top1": 0.7916666666666666,
+          "wrong_first": 1
+        },
+        "previous-kondo-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        },
+        "trained-lookalike-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        }
+      },
+      "scenario": "receipt_close_paid_invoice"
+    },
+    {
+      "cases": 24,
+      "models": {
+        "cross-encoder/ms-marco-MiniLM-L6-v2": {
+          "mrr": 0.75,
+          "top1": 0.4166666666666667,
+          "wrong_first": 12
+        },
+        "d1-2B-Q4_K_M-systemone-current-app": {
+          "mrr": 1.0,
+          "top1": 0.9583333333333334,
+          "wrong_first": 0
+        },
+        "previous-kondo-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        },
+        "trained-lookalike-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        }
+      },
+      "scenario": "signed_contract_close_lease"
+    },
+    {
+      "cases": 24,
+      "models": {
+        "cross-encoder/ms-marco-MiniLM-L6-v2": {
+          "mrr": 0.75,
+          "top1": 0.4583333333333333,
+          "wrong_first": 12
+        },
+        "d1-2B-Q4_K_M-systemone-current-app": {
+          "mrr": 0.9791666666666666,
+          "top1": 0.8333333333333334,
+          "wrong_first": 1
+        },
+        "previous-kondo-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        },
+        "trained-lookalike-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        }
+      },
+      "scenario": "signed_contract_close_unsigned"
+    },
+    {
+      "cases": 24,
+      "models": {
+        "cross-encoder/ms-marco-MiniLM-L6-v2": {
+          "mrr": 0.8333333333333334,
+          "top1": 0.6666666666666666,
+          "wrong_first": 8
+        },
+        "d1-2B-Q4_K_M-systemone-current-app": {
+          "mrr": 1.0,
+          "top1": 1.0,
+          "wrong_first": 0
+        },
+        "previous-kondo-minilm-int8-onnx": {
+          "mrr": 0.9375,
+          "top1": 0.875,
+          "wrong_first": 3
+        },
+        "trained-lookalike-minilm-int8-onnx": {
+          "mrr": 1.0,
+          "top1": 0.375,
+          "wrong_first": 0
+        }
+      },
+      "scenario": "unpaid_invoice_close_paid"
+    }
+  ],
+  "standard_rows": [
+    {
+      "cases": 192,
+      "metrics": {
+        "cases": 192,
+        "map": 1.0,
+        "mrr": 1.0,
+        "ndcg": 0.9874474145546647,
+        "pairwise_accuracy": 0.9662162162162162,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.9166666666666666
+      },
+      "model": "trained-lookalike-minilm-int8-onnx",
+      "wrong_first": 0
+    },
+    {
+      "cases": 192,
+      "metrics": {
+        "cases": 192,
+        "map": 1.0,
+        "mrr": 1.0,
+        "ndcg": 0.9895841478867786,
+        "pairwise_accuracy": 0.9688438438438438,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.9322916666666666
+      },
+      "model": "trained-lookalike-minilm-fp32-onnx",
+      "wrong_first": 0
+    },
+    {
+      "cases": 192,
+      "metrics": {
+        "cases": 192,
+        "map": 1.0,
+        "mrr": 1.0,
+        "ndcg": 0.9895841478867786,
+        "pairwise_accuracy": 0.9688438438438438,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.9322916666666666
+      },
+      "model": "trained-lookalike-minilm-pytorch",
+      "wrong_first": 0
+    },
+    {
+      "cases": 192,
+      "metrics": {
+        "cases": 192,
+        "map": 0.9565972222222222,
+        "mrr": 0.9635416666666666,
+        "ndcg": 0.970697703542862,
+        "pairwise_accuracy": 0.9241741741741741,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.859375
+      },
+      "model": "cross-encoder/ms-marco-MiniLM-L6-v2",
+      "wrong_first": 14
+    },
+    {
+      "cases": 192,
+      "metrics": {
+        "cases": 192,
+        "map": 0.9730902777777778,
+        "mrr": 0.9895833333333334,
+        "ndcg": 0.9884121443762246,
+        "pairwise_accuracy": 0.9662162162162162,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.953125
+      },
+      "model": "previous-kondo-minilm-int8-onnx",
+      "wrong_first": 4
+    },
+    {
+      "cases": 192,
+      "metrics": {
+        "cases": 192,
+        "map": 0.9539930555555555,
+        "mrr": 0.9609375,
+        "ndcg": 0.9678260930721053,
+        "pairwise_accuracy": 0.9234234234234234,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.84375
+      },
+      "model": "cross-encoder/ms-marco-MiniLM-L6-v2-int8-perchannel-onnx",
+      "wrong_first": 15
+    },
+    {
+      "cases": 192,
+      "metrics": {
+        "cases": 192,
+        "map": 0.9561631944444445,
+        "mrr": 0.9713541666666666,
+        "ndcg": 0.9697005718071791,
+        "pairwise_accuracy": 0.8986486486486487,
+        "positive_rate": 0.3333333333333333,
+        "top1": 0.859375
+      },
+      "model": "BAAI/bge-reranker-base",
+      "wrong_first": 11
+    }
+  ],
+  "verdict": "Retraining helped on the unseen close-lookalike test: wrong-first fell from 21 to 0 of 192, while MRR rose by 0.055; strict exact-file top-1 changed by -0.016. These cases are synthetic, so shadow validation is still required before replacing d1."
+}
