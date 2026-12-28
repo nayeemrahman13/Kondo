@@ -67,6 +67,7 @@ def main() -> None:
     parser.add_argument("--standard-ml", type=Path, default=None)
     parser.add_argument("--standard-data", type=Path, default=Path("training/file_ranker/data/test.jsonl"))
     parser.add_argument("--trained-name", default="trained-lookalike-minilm-int8-onnx")
+    parser.add_argument("--boat-seconds", type=float, default=None)
     parser.add_argument("--previous-name", default="previous-kondo-minilm-int8-onnx")
     parser.add_argument("--output", type=Path, default=Path("training/file_ranker/artifacts/lookalike-report.json"))
     args = parser.parse_args()
@@ -253,6 +254,8 @@ def main() -> None:
         "- Training combined the original synthetic distribution with contrastive close-lookalike cases and a weighted positive-vs-negative pairwise margin loss. Validation cases were held out from training.",
         "- The comparison above scores every model on exactly the same held-out cases. d1 uses the exact pinned GGUF and the same batched `/v1/systemone` payload shape as Kondo's current `CandidateReranker.swift` path.",
     ]
+    if args.boat_seconds is not None:
+        lines.append(f"- Boat usage for this follow-up: {args.boat_seconds / 3600:.2f} default-size hours ({args.boat_seconds:.0f} normalized seconds).")
 
     report = {
         "cases": len(cases),

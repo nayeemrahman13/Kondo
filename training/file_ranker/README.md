@@ -27,6 +27,8 @@ pip install --extra-index-url https://download.pytorch.org/whl/cpu -r training/f
 PYTHON=.venv-ranker/bin/python training/file_ranker/run_all.sh
 ```
 
+For the close-lookalike retraining experiment, run `PYTHON=.venv-ranker/bin/python training/file_ranker/run_lookalike.sh` instead.
+
 The full run downloads about 1.2 GB for d1 plus roughly 0.4 GB of cross-encoder weights. Training and evaluation take under a few hours on an 8-vCPU boat.dev `large` sandbox. Outputs are written under `training/file_ranker/artifacts/`; cached public models are under `training/file_ranker/.cache/` and must not be committed.
 
 ## Interpreting the result

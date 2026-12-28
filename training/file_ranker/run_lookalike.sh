@@ -17,7 +17,8 @@ $PYTHON training/file_ranker/train.py \
 $PYTHON training/file_ranker/export_onnx.py \
   --input training/file_ranker/artifacts/trained-lookalike \
   --output training/file_ranker/artifacts/kondo-file-ranker-lookalike-minilm-l6-int8 \
-  --fp32-output training/file_ranker/artifacts/kondo-file-ranker-lookalike-minilm-l6-fp32
+  --fp32-output training/file_ranker/artifacts/kondo-file-ranker-lookalike-minilm-l6-fp32 \
+  --per-channel
 cp training/file_ranker/artifacts/kondo-file-ranker-minilm-l6-int8/LICENSE training/file_ranker/artifacts/kondo-file-ranker-lookalike-minilm-l6-int8/LICENSE
 cp training/file_ranker/artifacts/kondo-file-ranker-minilm-l6-int8/NOTICE.md training/file_ranker/artifacts/kondo-file-ranker-lookalike-minilm-l6-int8/NOTICE.md
 $PYTHON training/file_ranker/export_onnx.py \
