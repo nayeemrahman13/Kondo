@@ -149,7 +149,7 @@ def main() -> None:
     loss_fn = torch.nn.MSELoss()
 
     started = time.time()
-    best_metric = (-1.0, -1.0)
+    best_metric = -1.0
     best_state = None
     history = []
     completed_steps = 0
@@ -194,10 +194,8 @@ def main() -> None:
         record = {"epoch": epoch, "completed_steps": completed_steps, **metrics}
         history.append(record)
         print("validation " + json.dumps(record, sort_keys=True), flush=True)
-        tie_breaker = metrics["top1"] if args.select_metric != "top1" else metrics["mrr"]
-        metric_key = (metrics[args.select_metric], tie_breaker)
-        if metric_key > best_metric:
-            best_metric = metric_key
+        if metrics[args.select_metric] > best_metric:
+            best_metric = metrics[args.select_metric]
             best_state = {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
         model.train()
 
