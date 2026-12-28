@@ -144,14 +144,26 @@ def main() -> None:
     ]
     if trained and baseline and d1_row:
         speedup = d1_row["speed"]["median_ms_per_query"] / trained["full_test"]["median_ms_per_query"]
+        baseline_delta = trained["full_test"]["top1"] - baseline["full_test"]["top1"]
+        beat_baseline = baseline_delta > 0
+        beat_d1_top1 = trained["d1_subset"]["top1"] > d1_row["d1_subset"]["top1"]
+        comparison = (
+            f"the 24 MB trained int8 model reached {trained['full_test']['top1']:.3f} top-1 vs {baseline['full_test']['top1']:.3f} "
+            f"for the strongest quantized existing baseline at the same warm latency, and {trained['d1_subset']['top1']:.3f} vs "
+            f"{d1_row['d1_subset']['top1']:.3f} for d1 on the exact comparison subset while running about {speedup:.0f}× faster"
+        )
+        if beat_baseline and beat_d1_top1:
+            verdict = "Training was worth it as a prototype: " + comparison + ". "
+        elif beat_baseline:
+            verdict = "Training had mixed value as a prototype: " + comparison + ", but it did not beat d1 top-1. "
+        else:
+            verdict = "Training was not worth it on these synthetic cases: " + comparison + ". "
+        verdict += "These synthetic cases cannot establish production accuracy; validate in shadow mode before replacing d1."
         lines += [
             "",
             "## Verdict",
             "",
-            "Training was worth it as a prototype: the 24 MB trained int8 model beat the strongest quantized existing baseline by "
-            f"{trained['full_test']['top1'] - baseline['full_test']['top1']:.3f} top-1 ({trained['full_test']['top1']:.3f} vs {baseline['full_test']['top1']:.3f}) at the same warm latency, and beat d1 top-1 "
-            f"{trained['d1_subset']['top1']:.3f} vs {d1_row['d1_subset']['top1']:.3f} on the exact comparison subset while running about {speedup:.0f}× faster. "
-            "It did not beat d1 on MRR or MAP, and these synthetic cases cannot establish production accuracy; validate in shadow mode before replacing d1.",
+            verdict,
         ]
     lines += [
         "",
