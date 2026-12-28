@@ -1,0 +1,58 @@
+{
+  "base_model": "cross-encoder/ms-marco-MiniLM-L6-v2",
+  "batch_size": 16,
+  "case_batch_size": 4,
+  "epochs_requested": 2.0,
+  "extra_train": [
+    "training/file_ranker/data/lookalike_train.jsonl"
+  ],
+  "extra_validation": [
+    "training/file_ranker/data/lookalike_validation.jsonl"
+  ],
+  "hard_pair_weight": 8.0,
+  "history": [
+    {
+      "cases": 224,
+      "completed_steps": 456,
+      "epoch": 1,
+      "map": 0.9992559523809524,
+      "mrr": 1.0,
+      "ndcg": 0.9852270593569361,
+      "pairwise_accuracy": 0.9712532299741602,
+      "positive_rate": 0.33556547619047616,
+      "top1": 0.8973214285714286
+    },
+    {
+      "cases": 224,
+      "completed_steps": 912,
+      "epoch": 2,
+      "map": 1.0,
+      "mrr": 1.0,
+      "ndcg": 0.9921540331253552,
+      "pairwise_accuracy": 0.9809431524547804,
+      "positive_rate": 0.33556547619047616,
+      "top1": 0.9464285714285714
+    }
+  ],
+  "learning_rate": 2e-05,
+  "max_length": 160,
+  "optimizer_steps": 912,
+  "pair_margin": 0.5,
+  "positive_pair_weight": 1.0,
+  "ranking_weight": 1.0,
+  "seed": 20261227,
+  "select_metric": "mrr",
+  "train_cases": 1824,
+  "train_pairs": 10944,
+  "train_seconds": 434.404,
+  "validation": {
+    "cases": 224,
+    "map": 0.9992559523809524,
+    "mrr": 1.0,
+    "ndcg": 0.9852270593569361,
+    "pairwise_accuracy": 0.9712532299741602,
+    "positive_rate": 0.33556547619047616,
+    "top1": 0.8973214285714286
+  },
+  "validation_cases": 224
+}

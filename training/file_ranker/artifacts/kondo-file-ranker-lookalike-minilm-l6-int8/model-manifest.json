@@ -1,0 +1,20 @@
+{
+  "base_model": "cross-encoder/ms-marco-MiniLM-L6-v2",
+  "format": "onnx-int8-dynamic-quantized",
+  "fp32_onnx_bytes": 90999248,
+  "onnx_bytes": 23165508,
+  "onnx_file": "kondo-file-ranker-lookalike-minilm-l6-int8.onnx",
+  "onnx_sha256": "2d6e26ee0441defce0cce7d3b76ec9eadf9369ea4294b7db703b739c61f9d7e9",
+  "per_channel": true,
+  "single_example_parity": {
+    "absolute_delta": 0.29027170687913895,
+    "onnx": 0.37587806582450867,
+    "torch": 0.08560635894536972
+  },
+  "tokenizer_files": [
+    "special_tokens_map.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "vocab.txt"
+  ]
+}
