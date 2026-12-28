@@ -451,6 +451,8 @@ def make_lookalike_case(idx: int, scenario: str, target_kind: str, foil_kind: st
     rng.shuffle(candidates)
     phrases = PHRASES[target_kind] + (LOOKALIKE_EXTRA_PHRASES.get(target_kind, []) if split == "train" else [])
     query = make_query(target_kind, rng, split, upload=rng.random() < 0.55, phrases=phrases)
+    if target_kind == "receipt" and foil.kind == "paid_invoice" and "proof of payment" in query:
+        foil.label = 3
     if target_kind in {"resume", "lease", "insurance_card"}:
         query = f"{query} for {target.entity}"
     else:
