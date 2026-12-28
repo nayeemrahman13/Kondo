@@ -115,12 +115,12 @@ def main() -> None:
     parser.add_argument("--max-train-cases", type=int, default=0)
     parser.add_argument("--extra-train", action="append", type=Path, default=[])
     parser.add_argument("--extra-validation", action="append", type=Path, default=[])
-    parser.add_argument("--ranking-weight", type=float, default=1.0)
+    parser.add_argument("--ranking-weight", type=float, default=0.0)
     parser.add_argument("--case-batch-size", type=int, default=4)
     parser.add_argument("--pair-margin", type=float, default=0.25)
     parser.add_argument("--hard-pair-weight", type=float, default=4.0)
     parser.add_argument("--positive-pair-weight", type=float, default=0.2)
-    parser.add_argument("--select-metric", choices=["top1", "mrr", "ndcg", "map"], default="mrr")
+    parser.add_argument("--select-metric", choices=["top1", "mrr", "ndcg", "map"], default="ndcg")
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -142,7 +142,6 @@ def main() -> None:
     model.train()
 
     use_ranking_loss = args.ranking_weight > 0
-    rows_per_step = args.case_batch_size * 6 if use_ranking_loss else args.batch_size
     steps_per_epoch = math.ceil(len(train_cases) / args.case_batch_size) if use_ranking_loss else math.ceil(len(train_rows) / args.batch_size)
     total_steps = max(1, int(steps_per_epoch * args.epochs))
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
