@@ -158,6 +158,8 @@ def main() -> None:
             verdict = "Training had mixed value as a prototype: " + comparison + ", but it did not beat d1 top-1. "
         else:
             verdict = "Training was not worth it on these synthetic cases: " + comparison + ". "
+        if trained["d1_subset"]["mrr"] < d1_row["d1_subset"]["mrr"] or trained["d1_subset"]["map"] < d1_row["d1_subset"]["map"]:
+            verdict += "It did not beat d1 on MRR or MAP. "
         verdict += "These synthetic cases cannot establish production accuracy; validate in shadow mode before replacing d1."
         lines += [
             "",
