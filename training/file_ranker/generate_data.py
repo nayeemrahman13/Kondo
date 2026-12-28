@@ -10,6 +10,7 @@ import argparse
 import copy
 import json
 import random
+import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -382,6 +383,27 @@ def make_lookalike_case(idx: int, scenario: str, target_kind: str, foil_kind: st
     strong.label = 3
 
     foil = instantiate(foil_kind, rng, vocab, year=year, **shared)
+    if {target.kind, foil.kind} == {"unpaid_invoice", "paid_invoice"}:
+        number_match = re.search(r"-(\d+)\.pdf$", target.name)
+        number = number_match.group(1) if number_match else str(rng.randint(100, 999))
+        if target.kind == "unpaid_invoice":
+            target.snippet = re.sub(r"Invoice \d+", f"Invoice {number}", target.snippet, count=1)
+            strong.snippet = re.sub(r"Invoice \d+", f"Invoice {number}", strong.snippet, count=1)
+        else:
+            target.snippet = target.snippet.replace("Invoice from", f"Invoice {number} from", 1)
+            strong.snippet = strong.snippet.replace("Invoice from", f"Invoice {number} from", 1)
+        amount_match = re.search(r"\$(\d+(?:\.\d{2})?)", target.snippet)
+        amount = amount_match.group(1) if amount_match else f"{rng.uniform(18, 900):.2f}"
+        date_match = re.search(r"(20\d{2}-\d{2}-\d{2})", target.snippet)
+        date = date_match.group(1) if date_match else f"{year}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}"
+        if foil.kind == "paid_invoice":
+            foil.name = f"invoice-paid-{slug(company)}-{number}.pdf"
+            foil.snippet = (f"Invoice {number} from {company}. Total ${amount}. Paid in full on {date}. "
+                            "Remaining balance $0.00.")
+        else:
+            foil.name = f"invoice-{slug(company)}-{number}.pdf"
+            foil.snippet = (f"Invoice {number} from {company}. Amount due ${amount}. "
+                            f"Payment terms net 30. Please remit payment by {date}.")
     if foil.kind == "insurance_explanation":
         foil.snippet = (f"Explanation of benefits from {company} for {person}. This is not a bill. "
                         "Plan payment, patient responsibility, deductible, and claim processing details.")
