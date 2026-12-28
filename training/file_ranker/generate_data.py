@@ -298,8 +298,8 @@ def phrase_for(kind: str, rng: random.Random) -> str:
     return rng.choice(PHRASES[kind])
 
 
-def make_query(kind: str, rng: random.Random, split: str, upload: bool) -> str:
-    phrase = phrase_for(kind, rng)
+def make_query(kind: str, rng: random.Random, split: str, upload: bool, phrases: list[str] | None = None) -> str:
+    phrase = rng.choice(phrases) if phrases else phrase_for(kind, rng)
     if upload:
         template = rng.choice(UPLOAD_TRAIN if split == "train" else UPLOAD_TEST)
     else:
@@ -361,6 +361,32 @@ def negative_kinds_for(target_kind: str) -> list[str]:
     return ["manual", "photo", "research_paper", "receipt"]
 
 
+INVOICE_STATUS_SNIPPETS = {
+    "paid_invoice": [
+        "Invoice {number} from {company}. Total ${amount}. Paid in full on {date}. Remaining balance $0.00.",
+        "Invoice {number} from {company}. Total ${amount}. Payment received on {date}. Balance settled to $0.00.",
+        "Invoice {number} from {company}. Total ${amount}. This invoice was settled on {date}. No balance remains.",
+        "Invoice {number} from {company}. Total ${amount}. Paid on {date}. Account balance is clear.",
+    ],
+    "unpaid_invoice": [
+        "Invoice {number} from {company}. Amount due ${amount}. Payment terms net 30. Please remit payment by {date}.",
+        "Invoice {number} from {company}. Outstanding balance ${amount}. Payment due by {date}.",
+        "Invoice {number} from {company}. Balance of ${amount} remains unpaid. Please pay by {date}.",
+        "Invoice {number} from {company}. Open invoice total ${amount}. Payment is still due by {date}.",
+    ],
+}
+
+LOOKALIKE_EXTRA_PHRASES = {
+    "paid_invoice": ["invoice I already paid", "cleared invoice"],
+    "unpaid_invoice": ["open invoice", "invoice with a balance due"],
+}
+
+
+def invoice_status_snippet(kind: str, number: str, company: str, amount: str, date: str, rng: random.Random) -> str:
+    template = rng.choice(INVOICE_STATUS_SNIPPETS[kind])
+    return template.format(number=number, company=company, amount=amount, date=date)
+
+
 def make_lookalike_case(idx: int, scenario: str, target_kind: str, foil_kind: str, rng: random.Random,
                         vocab: dict[str, list[str]], split: str, prefix: str) -> Case:
     person = rng.choice(vocab["people"])
@@ -396,14 +422,13 @@ def make_lookalike_case(idx: int, scenario: str, target_kind: str, foil_kind: st
         amount = amount_match.group(1) if amount_match else f"{rng.uniform(18, 900):.2f}"
         date_match = re.search(r"(20\d{2}-\d{2}-\d{2})", target.snippet)
         date = date_match.group(1) if date_match else f"{year}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}"
+        target.snippet = invoice_status_snippet(target.kind, number, company, amount, date, rng)
+        strong.snippet = target.snippet.split(".")[0] + "."
         if foil.kind == "paid_invoice":
             foil.name = f"invoice-paid-{slug(company)}-{number}.pdf"
-            foil.snippet = (f"Invoice {number} from {company}. Total ${amount}. Paid in full on {date}. "
-                            "Remaining balance $0.00.")
         else:
             foil.name = f"invoice-{slug(company)}-{number}.pdf"
-            foil.snippet = (f"Invoice {number} from {company}. Amount due ${amount}. "
-                            f"Payment terms net 30. Please remit payment by {date}.")
+        foil.snippet = invoice_status_snippet(foil.kind, number, company, amount, date, rng)
     if foil.kind == "insurance_explanation":
         foil.snippet = (f"Explanation of benefits from {company} for {person}. This is not a bill. "
                         "Plan payment, patient responsibility, deductible, and claim processing details.")
@@ -424,7 +449,8 @@ def make_lookalike_case(idx: int, scenario: str, target_kind: str, foil_kind: st
 
     candidates = [target, strong, foil, same_kind, weak, unrelated]
     rng.shuffle(candidates)
-    query = make_query(target_kind, rng, split, upload=rng.random() < 0.55)
+    phrases = PHRASES[target_kind] + (LOOKALIKE_EXTRA_PHRASES.get(target_kind, []) if split == "train" else [])
+    query = make_query(target_kind, rng, split, upload=rng.random() < 0.55, phrases=phrases)
     if target_kind in {"resume", "lease", "insurance_card"}:
         query = f"{query} for {target.entity}"
     else:

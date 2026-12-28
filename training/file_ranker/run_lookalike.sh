@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 PYTHON="${PYTHON:-python3}"
 
-$PYTHON training/file_ranker/generate_data.py --out training/file_ranker/data
+$PYTHON training/file_ranker/generate_data.py --out training/file_ranker/data --lookalike-train-cases 1024
 $PYTHON training/file_ranker/train.py \
   --data training/file_ranker/data \
   --output training/file_ranker/artifacts/trained-lookalike \
@@ -12,6 +12,7 @@ $PYTHON training/file_ranker/train.py \
   --ranking-weight 1 \
   --case-batch-size 4 \
   --select-metric mrr \
+  --positive-pair-weight 1 \
   --epochs 2
 $PYTHON training/file_ranker/export_onnx.py \
   --input training/file_ranker/artifacts/trained-lookalike \
