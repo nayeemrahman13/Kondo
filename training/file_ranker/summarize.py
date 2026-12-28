@@ -19,9 +19,11 @@ def quality_keys(metrics):
     return {key: metrics[key] for key in ["cases", "top1", "mrr", "ndcg", "map"]}
 
 
-def correct_ids(cases, scores):
+def correct_ids(cases, scores, only_ids=None):
     correct = set()
     for case in cases:
+        if only_ids is not None and case["case_id"] not in only_ids:
+            continue
         if case["case_id"] not in scores:
             continue
         labels = [int(c["label"]) for c in case["candidates"]]
@@ -52,16 +54,25 @@ def main() -> None:
     ml = json.loads(args.ml.read_text())
     d1 = json.loads(args.d1.read_text())
     d1_ids = set(d1["scores"])
-    d1_cases = [case for case in all_cases if case["case_id"] in d1_ids]
+
+    ml_score_tables = {}
+    for result in ml["results"]:
+        name = result["model"]
+        score_file = args.ml.parent / ml["score_files"][name]
+        ml_score_tables[name] = json.loads(score_file.read_text())
+    common_ml_ids = None
+    for table in ml_score_tables.values():
+        ids = set(table)
+        common_ml_ids = ids if common_ml_ids is None else common_ml_ids & ids
+    comparison_ids = d1_ids & (common_ml_ids or set())
+    d1_cases = [case for case in all_cases if case["case_id"] in comparison_ids]
 
     rows = []
     for result in ml["results"]:
         name = result["model"]
-        score_file = args.ml.parent / ml["score_files"][name]
-        full_scores = json.loads(score_file.read_text())
-        subset_scores = {key: value for key, value in full_scores.items() if key in d1_ids}
-        subset_cases = [case for case in d1_cases if case["case_id"] in subset_scores]
-        subset = ranking_metrics(subset_cases, subset_scores)
+        full_scores = ml_score_tables[name]
+        subset_scores = {case["case_id"]: full_scores[case["case_id"]] for case in d1_cases}
+        subset = ranking_metrics(d1_cases, subset_scores)
         full_test = {key: result.get(key) for key in ["cases", "top1", "mrr", "ndcg", "map", "median_ms_per_query", "p95_ms_per_query", "model_bytes"]}
         if name in benchmark_rows:
             for key in ["median_ms_per_query", "p95_ms_per_query", "model_bytes"]:
@@ -71,53 +82,53 @@ def main() -> None:
             "full_test": full_test,
             "d1_subset": quality_keys(subset),
         })
+    d1_subset_metrics = ranking_metrics(d1_cases, d1["scores"])
     rows.append({
         "model": d1["metrics"]["model"],
         "full_test": None,
-        "d1_subset": quality_keys(d1["metrics"]),
+        "d1_subset": quality_keys(d1_subset_metrics),
         "speed": {key: d1["metrics"][key] for key in ["median_ms_per_query", "p95_ms_per_query", "model_bytes", "startup_seconds"]},
     })
 
     trained_name = "trained-kondo-minilm-int8-onnx"
     comparisons = []
-    trained_scores = None
-    for result in ml["results"]:
-        if result["model"] == trained_name:
-            trained_scores = json.loads((args.ml.parent / ml["score_files"][trained_name]).read_text())
+    trained_scores = ml_score_tables.get(trained_name)
     if trained_scores:
-        trained_correct = correct_ids(all_cases, trained_scores)
-        trained_correct_subset = correct_ids(d1_cases, trained_scores)
         for result in ml["results"]:
             name = result["model"]
             if name == trained_name:
                 continue
-            other_scores = json.loads((args.ml.parent / ml["score_files"][name]).read_text())
-            other_correct = correct_ids(all_cases, other_scores)
-            other_correct_subset = correct_ids(d1_cases, other_scores)
-            full_compared = sum(case["case_id"] in trained_scores and case["case_id"] in other_scores for case in all_cases)
+            other_scores = ml_score_tables[name]
+            shared_full_ids = set(trained_scores) & set(other_scores)
+            shared_subset_ids = shared_full_ids & comparison_ids
+            trained_correct = correct_ids(all_cases, trained_scores, shared_full_ids)
+            other_correct = correct_ids(all_cases, other_scores, shared_full_ids)
+            trained_correct_subset = correct_ids(d1_cases, trained_scores, shared_subset_ids)
+            other_correct_subset = correct_ids(d1_cases, other_scores, shared_subset_ids)
             comparisons.append({
                 "against": name,
                 "trained_only_full": len(trained_correct - other_correct),
                 "other_only_full": len(other_correct - trained_correct),
                 "trained_only_d1_subset": len(trained_correct_subset - other_correct_subset),
                 "other_only_d1_subset": len(other_correct_subset - trained_correct_subset),
-                "full_cases": full_compared,
+                "full_cases": len(shared_full_ids),
             })
-        d1_correct_subset = correct_ids(d1_cases, d1["scores"])
+        shared_d1_ids = set(trained_scores) & set(d1["scores"]) & comparison_ids
+        trained_correct_d1_subset = correct_ids(d1_cases, trained_scores, shared_d1_ids)
+        d1_correct_subset = correct_ids(d1_cases, d1["scores"], shared_d1_ids)
         comparisons.append({
             "against": d1["metrics"]["model"],
             "trained_only_full": None,
             "other_only_full": None,
-            "trained_only_d1_subset": len(trained_correct_subset - d1_correct_subset),
-            "other_only_d1_subset": len(d1_correct_subset - trained_correct_subset),
+            "trained_only_d1_subset": len(trained_correct_d1_subset - d1_correct_subset),
+            "other_only_d1_subset": len(d1_correct_subset - trained_correct_d1_subset),
         })
 
     scenario_rows = []
-    score_tables = {}
-    for result in ml["results"]:
-        name = result["model"]
-        if name in {"trained-kondo-minilm-int8-onnx", "cross-encoder/ms-marco-MiniLM-L6-v2", "BAAI/bge-reranker-base"}:
-            score_tables[name] = json.loads((args.ml.parent / ml["score_files"][name]).read_text())
+    score_tables = {
+        name: table for name, table in ml_score_tables.items()
+        if name in {"trained-kondo-minilm-int8-onnx", "cross-encoder/ms-marco-MiniLM-L6-v2", "BAAI/bge-reranker-base"}
+    }
     for scenario in sorted({case["scenario"] for case in all_cases}):
         subset_cases = [case for case in all_cases if case["scenario"] == scenario]
         row = {"scenario": scenario, "cases": len(subset_cases)}
