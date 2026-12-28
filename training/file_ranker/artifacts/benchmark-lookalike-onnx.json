@@ -2,28 +2,28 @@
   "cases": 192,
   "results": [
     {
-      "mean_ms_per_query": 36.128306546887735,
+      "mean_ms_per_query": 35.250369281248105,
       "measurements": 192,
-      "median_ms_per_query": 36.83799200007343,
+      "median_ms_per_query": 34.48446700076602,
       "model": "trained-lookalike-minilm-int8-onnx",
-      "model_bytes": 24124283,
-      "p95_ms_per_query": 47.72773900003813
+      "model_bytes": 24124287,
+      "p95_ms_per_query": 49.60044699964783
     },
     {
-      "mean_ms_per_query": 35.189216593761806,
+      "mean_ms_per_query": 35.4037353958366,
       "measurements": 192,
-      "median_ms_per_query": 35.56171899981564,
+      "median_ms_per_query": 35.31979900071747,
       "model": "previous-kondo-minilm-int8-onnx",
       "model_bytes": 24018153,
-      "p95_ms_per_query": 47.53016700033186
+      "p95_ms_per_query": 47.67292899941822
     },
     {
-      "mean_ms_per_query": 36.92452917188168,
+      "mean_ms_per_query": 35.45416654688438,
       "measurements": 192,
-      "median_ms_per_query": 37.417904999983875,
+      "median_ms_per_query": 35.47832699950959,
       "model": "cross-encoder/ms-marco-MiniLM-L6-v2-int8-perchannel-onnx",
       "model_bytes": 24110966,
-      "p95_ms_per_query": 48.653713000021526
+      "p95_ms_per_query": 48.89162400013447
     }
   ],
   "rounds": 1

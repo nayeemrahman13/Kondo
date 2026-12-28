@@ -1,786 +1,786 @@
 {
   "metrics": {
     "cases": 192,
-    "map": 0.9926215277777778,
-    "median_ms_per_candidate": 333.4262141666689,
-    "median_ms_per_query": 2000.5572850000135,
+    "map": 0.9933449074074074,
+    "median_ms_per_candidate": 357.8462701666467,
+    "median_ms_per_query": 2147.0776209998803,
     "model": "d1-2B-Q4_K_M-systemone-current-app",
     "model_bytes": 1099629888,
     "mrr": 0.9947916666666666,
-    "ndcg": 0.9782571365879741,
-    "p95_ms_per_query": 2172.1054659997208,
+    "ndcg": 0.9785304406665561,
+    "p95_ms_per_query": 2579.7699009999633,
     "pairwise_accuracy": 0.9265151515151515,
-    "positive_rate": 0.3333333333333333,
-    "startup_seconds": 1.0144931049999286,
+    "positive_rate": 0.3394097222222222,
+    "startup_seconds": 1.0191810579999583,
     "top1": 0.8802083333333334
   },
   "raw": {
     "lookalike-test-00000": {
-      "latency_ms": 1960.7828990001508,
+      "latency_ms": 2014.8085909995643,
       "missing": []
     },
     "lookalike-test-00001": {
-      "latency_ms": 1987.1298379998734,
+      "latency_ms": 2065.2155240004504,
       "missing": []
     },
     "lookalike-test-00002": {
-      "latency_ms": 1927.2892230001162,
+      "latency_ms": 2069.043466000039,
       "missing": []
     },
     "lookalike-test-00003": {
-      "latency_ms": 1909.8645079998278,
+      "latency_ms": 2060.609619000388,
       "missing": []
     },
     "lookalike-test-00004": {
-      "latency_ms": 1942.3028989999693,
+      "latency_ms": 2135.580058999949,
       "missing": []
     },
     "lookalike-test-00005": {
-      "latency_ms": 2019.4679900000665,
+      "latency_ms": 2034.0594439994675,
       "missing": []
     },
     "lookalike-test-00006": {
-      "latency_ms": 1941.5023660003499,
+      "latency_ms": 2579.7699009999633,
       "missing": []
     },
     "lookalike-test-00007": {
-      "latency_ms": 2140.499928000281,
+      "latency_ms": 2388.7222979992657,
       "missing": []
     },
     "lookalike-test-00008": {
-      "latency_ms": 2120.8925710002404,
+      "latency_ms": 2291.776982000556,
       "missing": []
     },
     "lookalike-test-00009": {
-      "latency_ms": 1982.227623000199,
+      "latency_ms": 2064.5522389995676,
       "missing": []
     },
     "lookalike-test-00010": {
-      "latency_ms": 2073.085789000288,
+      "latency_ms": 2138.3061440001256,
       "missing": []
     },
     "lookalike-test-00011": {
-      "latency_ms": 1963.562049000302,
+      "latency_ms": 1948.1659880002553,
       "missing": []
     },
     "lookalike-test-00012": {
-      "latency_ms": 1988.1420980000257,
+      "latency_ms": 2141.892738999559,
       "missing": []
     },
     "lookalike-test-00013": {
-      "latency_ms": 1936.658632000217,
+      "latency_ms": 2632.1825490003903,
       "missing": []
     },
     "lookalike-test-00014": {
-      "latency_ms": 2049.095480000233,
+      "latency_ms": 2305.227122999895,
       "missing": []
     },
     "lookalike-test-00015": {
-      "latency_ms": 2055.3650719998586,
+      "latency_ms": 2104.3317710000338,
       "missing": []
     },
     "lookalike-test-00016": {
-      "latency_ms": 2002.2653420001006,
+      "latency_ms": 2087.378291999812,
       "missing": []
     },
     "lookalike-test-00017": {
-      "latency_ms": 2060.7378009999593,
+      "latency_ms": 2136.9252229997073,
       "missing": []
     },
     "lookalike-test-00018": {
-      "latency_ms": 2036.9823619998897,
+      "latency_ms": 2487.9750449999847,
       "missing": []
     },
     "lookalike-test-00019": {
-      "latency_ms": 1998.7475929997345,
+      "latency_ms": 1978.549122000004,
       "missing": []
     },
     "lookalike-test-00020": {
-      "latency_ms": 1883.4797290001006,
+      "latency_ms": 1906.4987040001142,
       "missing": []
     },
     "lookalike-test-00021": {
-      "latency_ms": 1981.7787080000926,
+      "latency_ms": 2419.314679999843,
       "missing": []
     },
     "lookalike-test-00022": {
-      "latency_ms": 1948.2960770001228,
+      "latency_ms": 2134.730200999911,
       "missing": []
     },
     "lookalike-test-00023": {
-      "latency_ms": 2048.585299000024,
+      "latency_ms": 2272.0443120006166,
       "missing": []
     },
     "lookalike-test-00024": {
-      "latency_ms": 2147.8191920000427,
+      "latency_ms": 2521.791688000121,
       "missing": []
     },
     "lookalike-test-00025": {
-      "latency_ms": 2072.573767999984,
+      "latency_ms": 2345.302377000735,
       "missing": []
     },
     "lookalike-test-00026": {
-      "latency_ms": 1918.8277309999648,
+      "latency_ms": 1937.332516999959,
       "missing": []
     },
     "lookalike-test-00027": {
-      "latency_ms": 2000.135236999995,
+      "latency_ms": 2021.6070260003107,
       "missing": []
     },
     "lookalike-test-00028": {
-      "latency_ms": 1917.8990359996533,
+      "latency_ms": 2044.417861000511,
       "missing": []
     },
     "lookalike-test-00029": {
-      "latency_ms": 2064.6112730000823,
+      "latency_ms": 2167.9610729997876,
       "missing": []
     },
     "lookalike-test-00030": {
-      "latency_ms": 2209.87767600036,
+      "latency_ms": 2156.10623900011,
       "missing": []
     },
     "lookalike-test-00031": {
-      "latency_ms": 2067.34569199989,
+      "latency_ms": 2224.79954299979,
       "missing": []
     },
     "lookalike-test-00032": {
-      "latency_ms": 2089.839275000031,
+      "latency_ms": 2085.0511389999156,
       "missing": []
     },
     "lookalike-test-00033": {
-      "latency_ms": 1959.0922620000129,
+      "latency_ms": 2069.7711140001047,
       "missing": []
     },
     "lookalike-test-00034": {
-      "latency_ms": 1844.886539000072,
+      "latency_ms": 2227.5792159998673,
       "missing": []
     },
     "lookalike-test-00035": {
-      "latency_ms": 1997.6001590002852,
+      "latency_ms": 2092.970091999632,
       "missing": []
     },
     "lookalike-test-00036": {
-      "latency_ms": 1935.3720809999686,
+      "latency_ms": 2047.1458949996304,
       "missing": []
     },
     "lookalike-test-00037": {
-      "latency_ms": 1920.862926999689,
+      "latency_ms": 2139.9577109996244,
       "missing": []
     },
     "lookalike-test-00038": {
-      "latency_ms": 2023.84340899971,
+      "latency_ms": 2064.4753460001084,
       "missing": []
     },
     "lookalike-test-00039": {
-      "latency_ms": 2032.7421810002306,
+      "latency_ms": 2285.1694479995786,
       "missing": []
     },
     "lookalike-test-00040": {
-      "latency_ms": 2039.22682800021,
+      "latency_ms": 2431.9483729996136,
       "missing": []
     },
     "lookalike-test-00041": {
-      "latency_ms": 1997.665146000145,
+      "latency_ms": 2015.6926379995639,
       "missing": []
     },
     "lookalike-test-00042": {
-      "latency_ms": 1927.8399800000443,
+      "latency_ms": 1945.2509259999715,
       "missing": []
     },
     "lookalike-test-00043": {
-      "latency_ms": 2080.45304999996,
+      "latency_ms": 1964.8749989992211,
       "missing": []
     },
     "lookalike-test-00044": {
-      "latency_ms": 2094.2967599999065,
+      "latency_ms": 2182.0424759998787,
       "missing": []
     },
     "lookalike-test-00045": {
-      "latency_ms": 1857.6323639999828,
+      "latency_ms": 1894.9685669995233,
       "missing": []
     },
     "lookalike-test-00046": {
-      "latency_ms": 2071.0873600000923,
+      "latency_ms": 2375.0666870000714,
       "missing": []
     },
     "lookalike-test-00047": {
-      "latency_ms": 2086.1652130001858,
+      "latency_ms": 2128.9873639998405,
       "missing": []
     },
     "lookalike-test-00048": {
-      "latency_ms": 2082.655571000032,
+      "latency_ms": 2305.879633000586,
       "missing": []
     },
     "lookalike-test-00049": {
-      "latency_ms": 2050.4708460002803,
+      "latency_ms": 2016.3801819999208,
       "missing": []
     },
     "lookalike-test-00050": {
-      "latency_ms": 1909.5822510003018,
+      "latency_ms": 2198.681971000042,
       "missing": []
     },
     "lookalike-test-00051": {
-      "latency_ms": 2003.415152999878,
+      "latency_ms": 2361.8051949997607,
       "missing": []
     },
     "lookalike-test-00052": {
-      "latency_ms": 2164.3201030001364,
+      "latency_ms": 2388.8581620003606,
       "missing": []
     },
     "lookalike-test-00053": {
-      "latency_ms": 1945.8247530001245,
+      "latency_ms": 2310.2482570002394,
       "missing": []
     },
     "lookalike-test-00054": {
-      "latency_ms": 1961.7662890000247,
+      "latency_ms": 2092.3625089999405,
       "missing": []
     },
     "lookalike-test-00055": {
-      "latency_ms": 2172.1054659997208,
+      "latency_ms": 2535.5161280003813,
       "missing": []
     },
     "lookalike-test-00056": {
-      "latency_ms": 2054.169532999822,
+      "latency_ms": 2425.6392060005965,
       "missing": []
     },
     "lookalike-test-00057": {
-      "latency_ms": 1994.405469999947,
+      "latency_ms": 2072.4152689999755,
       "missing": []
     },
     "lookalike-test-00058": {
-      "latency_ms": 1990.7266969999,
+      "latency_ms": 2021.3396839999405,
       "missing": []
     },
     "lookalike-test-00059": {
-      "latency_ms": 1969.6886410001753,
+      "latency_ms": 2192.3980700003085,
       "missing": []
     },
     "lookalike-test-00060": {
-      "latency_ms": 2016.6811169997345,
+      "latency_ms": 1916.1219339994204,
       "missing": []
     },
     "lookalike-test-00061": {
-      "latency_ms": 1955.9514140000829,
+      "latency_ms": 2177.388365000297,
       "missing": []
     },
     "lookalike-test-00062": {
-      "latency_ms": 2002.7277219996904,
+      "latency_ms": 2093.691543999739,
       "missing": []
     },
     "lookalike-test-00063": {
-      "latency_ms": 2111.996601000101,
+      "latency_ms": 2701.673579999806,
       "missing": []
     },
     "lookalike-test-00064": {
-      "latency_ms": 1977.3250729999745,
+      "latency_ms": 2029.4467039993833,
       "missing": []
     },
     "lookalike-test-00065": {
-      "latency_ms": 2049.342886999966,
+      "latency_ms": 2616.5231040004073,
       "missing": []
     },
     "lookalike-test-00066": {
-      "latency_ms": 1991.2307239997062,
+      "latency_ms": 2210.303873999692,
       "missing": []
     },
     "lookalike-test-00067": {
-      "latency_ms": 1970.5942750001668,
+      "latency_ms": 1958.4708140000657,
       "missing": []
     },
     "lookalike-test-00068": {
-      "latency_ms": 1890.3497629999038,
+      "latency_ms": 2058.93394099985,
       "missing": []
     },
     "lookalike-test-00069": {
-      "latency_ms": 1908.10534000002,
+      "latency_ms": 1905.3209670000797,
       "missing": []
     },
     "lookalike-test-00070": {
-      "latency_ms": 1887.148088000231,
+      "latency_ms": 1896.765374000097,
       "missing": []
     },
     "lookalike-test-00071": {
-      "latency_ms": 2203.9632870000787,
+      "latency_ms": 2114.7188829991137,
       "missing": []
     },
     "lookalike-test-00072": {
-      "latency_ms": 2114.7357129998454,
+      "latency_ms": 2276.397877999443,
       "missing": []
     },
     "lookalike-test-00073": {
-      "latency_ms": 2010.402189999695,
+      "latency_ms": 2293.5804299995652,
       "missing": []
     },
     "lookalike-test-00074": {
-      "latency_ms": 1999.6228019999762,
+      "latency_ms": 2093.2303529998535,
       "missing": []
     },
     "lookalike-test-00075": {
-      "latency_ms": 1877.0715700002256,
+      "latency_ms": 2147.130407000077,
       "missing": []
     },
     "lookalike-test-00076": {
-      "latency_ms": 1890.2808839998215,
+      "latency_ms": 2337.0943200006877,
       "missing": []
     },
     "lookalike-test-00077": {
-      "latency_ms": 1934.1534109998975,
+      "latency_ms": 1985.4165979995742,
       "missing": []
     },
     "lookalike-test-00078": {
-      "latency_ms": 1982.0676929998626,
+      "latency_ms": 2099.035408000418,
       "missing": []
     },
     "lookalike-test-00079": {
-      "latency_ms": 2108.35206999991,
+      "latency_ms": 2233.2913609998286,
       "missing": []
     },
     "lookalike-test-00080": {
-      "latency_ms": 1921.8860639998638,
+      "latency_ms": 2575.8180769998944,
       "missing": []
     },
     "lookalike-test-00081": {
-      "latency_ms": 2065.4425849998006,
+      "latency_ms": 2037.5711010001396,
       "missing": []
     },
     "lookalike-test-00082": {
-      "latency_ms": 2038.0766270000095,
+      "latency_ms": 2032.5880850004978,
       "missing": []
     },
     "lookalike-test-00083": {
-      "latency_ms": 2066.321271000106,
+      "latency_ms": 2223.4147289991597,
       "missing": []
     },
     "lookalike-test-00084": {
-      "latency_ms": 1938.6266530000285,
+      "latency_ms": 1919.205169999259,
       "missing": []
     },
     "lookalike-test-00085": {
-      "latency_ms": 2149.839361999966,
+      "latency_ms": 2298.9977429997452,
       "missing": []
     },
     "lookalike-test-00086": {
-      "latency_ms": 1928.3725059999597,
+      "latency_ms": 1963.5511480000787,
       "missing": []
     },
     "lookalike-test-00087": {
-      "latency_ms": 2015.8829729998615,
+      "latency_ms": 2106.3949250001315,
       "missing": []
     },
     "lookalike-test-00088": {
-      "latency_ms": 2014.1170880001482,
+      "latency_ms": 2162.494389999665,
       "missing": []
     },
     "lookalike-test-00089": {
-      "latency_ms": 2095.4854070000692,
+      "latency_ms": 2733.4606989998065,
       "missing": []
     },
     "lookalike-test-00090": {
-      "latency_ms": 2049.289449999833,
+      "latency_ms": 2037.2130080004354,
       "missing": []
     },
     "lookalike-test-00091": {
-      "latency_ms": 1949.8318420000942,
+      "latency_ms": 2148.838201000217,
       "missing": []
     },
     "lookalike-test-00092": {
-      "latency_ms": 1979.5621789999132,
+      "latency_ms": 2217.5554890000058,
       "missing": []
     },
     "lookalike-test-00093": {
-      "latency_ms": 1908.9651609997418,
+      "latency_ms": 2102.7519529998244,
       "missing": []
     },
     "lookalike-test-00094": {
-      "latency_ms": 1985.33475000022,
+      "latency_ms": 2442.508285000258,
       "missing": []
     },
     "lookalike-test-00095": {
-      "latency_ms": 2041.0831099998177,
+      "latency_ms": 2266.4387140002873,
       "missing": []
     },
     "lookalike-test-00096": {
-      "latency_ms": 1979.198518999965,
+      "latency_ms": 2542.4839249999422,
       "missing": []
     },
     "lookalike-test-00097": {
-      "latency_ms": 1985.740222000004,
+      "latency_ms": 2181.86829699971,
       "missing": []
     },
     "lookalike-test-00098": {
-      "latency_ms": 2199.9058219998915,
+      "latency_ms": 2364.854020000166,
       "missing": []
     },
     "lookalike-test-00099": {
-      "latency_ms": 2061.8216660000144,
+      "latency_ms": 2454.719897999894,
       "missing": []
     },
     "lookalike-test-00100": {
-      "latency_ms": 2122.9224390003765,
+      "latency_ms": 2321.2026510000214,
       "missing": []
     },
     "lookalike-test-00101": {
-      "latency_ms": 1983.6173370003962,
+      "latency_ms": 2288.6279430003924,
       "missing": []
     },
     "lookalike-test-00102": {
-      "latency_ms": 1979.6381659998588,
+      "latency_ms": 2013.3408080000663,
       "missing": []
     },
     "lookalike-test-00103": {
-      "latency_ms": 2016.409029999977,
+      "latency_ms": 2052.7024379998693,
       "missing": []
     },
     "lookalike-test-00104": {
-      "latency_ms": 1985.3067180001744,
+      "latency_ms": 2012.1016390003206,
       "missing": []
     },
     "lookalike-test-00105": {
-      "latency_ms": 2126.306470000145,
+      "latency_ms": 2059.921150000264,
       "missing": []
     },
     "lookalike-test-00106": {
-      "latency_ms": 1970.1783579998846,
+      "latency_ms": 2231.2197840001318,
       "missing": []
     },
     "lookalike-test-00107": {
-      "latency_ms": 1836.0755700000482,
+      "latency_ms": 2090.8982430000833,
       "missing": []
     },
     "lookalike-test-00108": {
-      "latency_ms": 1912.2183720000976,
+      "latency_ms": 2645.1665739996315,
       "missing": []
     },
     "lookalike-test-00109": {
-      "latency_ms": 2070.5209419998027,
+      "latency_ms": 2467.6633299995956,
       "missing": []
     },
     "lookalike-test-00110": {
-      "latency_ms": 2063.566276000074,
+      "latency_ms": 2307.2726370000964,
       "missing": []
     },
     "lookalike-test-00111": {
-      "latency_ms": 2247.6600920003875,
+      "latency_ms": 2118.311456999436,
       "missing": []
     },
     "lookalike-test-00112": {
-      "latency_ms": 2167.2679370003607,
+      "latency_ms": 2446.3911840002766,
       "missing": []
     },
     "lookalike-test-00113": {
-      "latency_ms": 1967.1593310004027,
+      "latency_ms": 2207.1770930006096,
       "missing": []
     },
     "lookalike-test-00114": {
-      "latency_ms": 1923.955128000216,
+      "latency_ms": 2055.8276090005165,
       "missing": []
     },
     "lookalike-test-00115": {
-      "latency_ms": 1991.6111549996458,
+      "latency_ms": 2191.206567000336,
       "missing": []
     },
     "lookalike-test-00116": {
-      "latency_ms": 1977.7190459999474,
+      "latency_ms": 2219.714232000115,
       "missing": []
     },
     "lookalike-test-00117": {
-      "latency_ms": 2209.422357999756,
+      "latency_ms": 2262.862340000538,
       "missing": []
     },
     "lookalike-test-00118": {
-      "latency_ms": 2070.8026500001324,
+      "latency_ms": 1976.8725039994024,
       "missing": []
     },
     "lookalike-test-00119": {
-      "latency_ms": 2078.0144840000503,
+      "latency_ms": 2325.260665999849,
       "missing": []
     },
     "lookalike-test-00120": {
-      "latency_ms": 2125.6604660002267,
+      "latency_ms": 2273.220269000376,
       "missing": []
     },
     "lookalike-test-00121": {
-      "latency_ms": 2036.3314030000765,
+      "latency_ms": 2191.9528119997267,
       "missing": []
     },
     "lookalike-test-00122": {
-      "latency_ms": 1943.8628719999542,
+      "latency_ms": 2102.007441999376,
       "missing": []
     },
     "lookalike-test-00123": {
-      "latency_ms": 2000.6268030001593,
+      "latency_ms": 2217.715464000321,
       "missing": []
     },
     "lookalike-test-00124": {
-      "latency_ms": 1992.5960290001967,
+      "latency_ms": 2243.6175680004453,
       "missing": []
     },
     "lookalike-test-00125": {
-      "latency_ms": 1931.977428999744,
+      "latency_ms": 2250.8854420002535,
       "missing": []
     },
     "lookalike-test-00126": {
-      "latency_ms": 2164.2295330002526,
+      "latency_ms": 1972.7117239999643,
       "missing": []
     },
     "lookalike-test-00127": {
-      "latency_ms": 1945.6199559999732,
+      "latency_ms": 2009.5262230006483,
       "missing": []
     },
     "lookalike-test-00128": {
-      "latency_ms": 1899.3415029999596,
+      "latency_ms": 2419.050076999156,
       "missing": []
     },
     "lookalike-test-00129": {
-      "latency_ms": 2114.6929950000413,
+      "latency_ms": 2265.6359640004666,
       "missing": []
     },
     "lookalike-test-00130": {
-      "latency_ms": 1911.8092160001652,
+      "latency_ms": 2237.798873000429,
       "missing": []
     },
     "lookalike-test-00131": {
-      "latency_ms": 1942.4786640001912,
+      "latency_ms": 2538.4721450000143,
       "missing": []
     },
     "lookalike-test-00132": {
-      "latency_ms": 1915.4723130000093,
+      "latency_ms": 2284.8473859994556,
       "missing": []
     },
     "lookalike-test-00133": {
-      "latency_ms": 2000.5572850000135,
+      "latency_ms": 2335.8161509995625,
       "missing": []
     },
     "lookalike-test-00134": {
-      "latency_ms": 1994.0195409999433,
+      "latency_ms": 2149.564463000388,
       "missing": []
     },
     "lookalike-test-00135": {
-      "latency_ms": 2246.532385000137,
+      "latency_ms": 2534.182888000032,
       "missing": []
     },
     "lookalike-test-00136": {
-      "latency_ms": 2111.3124359999347,
+      "latency_ms": 2120.101307999903,
       "missing": []
     },
     "lookalike-test-00137": {
-      "latency_ms": 2200.6289050000305,
+      "latency_ms": 2251.850657000432,
       "missing": []
     },
     "lookalike-test-00138": {
-      "latency_ms": 1962.3439479996705,
+      "latency_ms": 2042.714197999885,
       "missing": []
     },
     "lookalike-test-00139": {
-      "latency_ms": 1960.2646289999939,
+      "latency_ms": 2029.0082849996907,
       "missing": []
     },
     "lookalike-test-00140": {
-      "latency_ms": 1980.6424580001476,
+      "latency_ms": 2175.5369500006054,
       "missing": []
     },
     "lookalike-test-00141": {
-      "latency_ms": 2021.6450419998182,
+      "latency_ms": 2023.2599920000212,
       "missing": []
     },
     "lookalike-test-00142": {
-      "latency_ms": 2007.1285939998234,
+      "latency_ms": 2008.6988949997249,
       "missing": []
     },
     "lookalike-test-00143": {
-      "latency_ms": 2111.4155350001056,
+      "latency_ms": 2056.473255999663,
       "missing": []
     },
     "lookalike-test-00144": {
-      "latency_ms": 2042.861437999818,
+      "latency_ms": 2632.9828449997876,
       "missing": []
     },
     "lookalike-test-00145": {
-      "latency_ms": 2124.2173400000866,
+      "latency_ms": 2141.9467480000094,
       "missing": []
     },
     "lookalike-test-00146": {
-      "latency_ms": 1861.1707949999072,
+      "latency_ms": 2099.3247980004526,
       "missing": []
     },
     "lookalike-test-00147": {
-      "latency_ms": 2016.7439409997314,
+      "latency_ms": 2206.762680999418,
       "missing": []
     },
     "lookalike-test-00148": {
-      "latency_ms": 1894.474344000173,
+      "latency_ms": 1941.475309999987,
       "missing": []
     },
     "lookalike-test-00149": {
-      "latency_ms": 2099.663759000123,
+      "latency_ms": 2167.7008570004546,
       "missing": []
     },
     "lookalike-test-00150": {
-      "latency_ms": 2075.558497000202,
+      "latency_ms": 2324.0426869997464,
       "missing": []
     },
     "lookalike-test-00151": {
-      "latency_ms": 2047.5238650001302,
+      "latency_ms": 2015.751588999592,
       "missing": []
     },
     "lookalike-test-00152": {
-      "latency_ms": 2029.0362650002862,
+      "latency_ms": 2218.6244790000273,
       "missing": []
     },
     "lookalike-test-00153": {
-      "latency_ms": 2026.8083070000102,
+      "latency_ms": 2077.794807999453,
       "missing": []
     },
     "lookalike-test-00154": {
-      "latency_ms": 1926.053710999895,
+      "latency_ms": 2351.7049649999535,
       "missing": []
     },
     "lookalike-test-00155": {
-      "latency_ms": 1937.9209989997435,
+      "latency_ms": 2074.746774999767,
       "missing": []
     },
     "lookalike-test-00156": {
-      "latency_ms": 2013.1381790001797,
+      "latency_ms": 2256.8571899992094,
       "missing": []
     },
     "lookalike-test-00157": {
-      "latency_ms": 1899.9489830002858,
+      "latency_ms": 1913.8524649997635,
       "missing": []
     },
     "lookalike-test-00158": {
-      "latency_ms": 1976.1770059999435,
+      "latency_ms": 2233.8826750001317,
       "missing": []
     },
     "lookalike-test-00159": {
-      "latency_ms": 2080.6434669998453,
+      "latency_ms": 2820.9431340001174,
       "missing": []
     },
     "lookalike-test-00160": {
-      "latency_ms": 2152.462014000321,
+      "latency_ms": 2261.732679000488,
       "missing": []
     },
     "lookalike-test-00161": {
-      "latency_ms": 2029.5031209998342,
+      "latency_ms": 2068.814618000033,
       "missing": []
     },
     "lookalike-test-00162": {
-      "latency_ms": 2088.1626979999055,
+      "latency_ms": 2074.7153580005033,
       "missing": []
     },
     "lookalike-test-00163": {
-      "latency_ms": 2054.8489479997443,
+      "latency_ms": 1951.7537579995405,
       "missing": []
     },
     "lookalike-test-00164": {
-      "latency_ms": 2024.360149000131,
+      "latency_ms": 1856.7272300006152,
       "missing": []
     },
     "lookalike-test-00165": {
-      "latency_ms": 2147.6332480001474,
+      "latency_ms": 2420.1109979994726,
       "missing": []
     },
     "lookalike-test-00166": {
-      "latency_ms": 2108.445420999942,
+      "latency_ms": 1962.0387260001735,
       "missing": []
     },
     "lookalike-test-00167": {
-      "latency_ms": 1997.27456599976,
+      "latency_ms": 2354.8777480000354,
       "missing": []
     },
     "lookalike-test-00168": {
-      "latency_ms": 2073.2263240001885,
+      "latency_ms": 2160.1788269999815,
       "missing": []
     },
     "lookalike-test-00169": {
-      "latency_ms": 2032.5087109999913,
+      "latency_ms": 2101.819699999396,
       "missing": []
     },
     "lookalike-test-00170": {
-      "latency_ms": 2115.525395000077,
+      "latency_ms": 2135.328889000448,
       "missing": []
     },
     "lookalike-test-00171": {
-      "latency_ms": 1826.4485029999378,
+      "latency_ms": 2048.5114129996873,
       "missing": []
     },
     "lookalike-test-00172": {
-      "latency_ms": 1918.3498009997493,
+      "latency_ms": 1876.5990510000847,
       "missing": []
     },
     "lookalike-test-00173": {
-      "latency_ms": 1975.5818769999678,
+      "latency_ms": 2150.0348179997673,
       "missing": []
     },
     "lookalike-test-00174": {
-      "latency_ms": 1983.0238629997439,
+      "latency_ms": 2011.0540510004284,
       "missing": []
     },
     "lookalike-test-00175": {
-      "latency_ms": 2007.004878999851,
+      "latency_ms": 2017.0644859999811,
       "missing": []
     },
     "lookalike-test-00176": {
-      "latency_ms": 2054.623564999929,
+      "latency_ms": 2147.0776209998803,
       "missing": []
     },
     "lookalike-test-00177": {
-      "latency_ms": 2300.802936999844,
+      "latency_ms": 2077.3030959999232,
       "missing": []
     },
     "lookalike-test-00178": {
-      "latency_ms": 1908.1770760003565,
+      "latency_ms": 2538.29402700012,
       "missing": []
     },
     "lookalike-test-00179": {
-      "latency_ms": 1977.7394479997383,
+      "latency_ms": 1914.7091109998655,
       "missing": []
     },
     "lookalike-test-00180": {
-      "latency_ms": 1997.6332910000565,
+      "latency_ms": 1977.7209919993766,
       "missing": []
     },
     "lookalike-test-00181": {
-      "latency_ms": 1986.5817300001254,
+      "latency_ms": 2012.5469889999295,
       "missing": []
     },
     "lookalike-test-00182": {
-      "latency_ms": 1983.6857909999708,
+      "latency_ms": 1946.0918049999236,
       "missing": []
     },
     "lookalike-test-00183": {
-      "latency_ms": 2222.3829079998723,
+      "latency_ms": 2726.3523120000173,
       "missing": []
     },
     "lookalike-test-00184": {
-      "latency_ms": 1961.5276879999328,
+      "latency_ms": 2361.5460279997933,
       "missing": []
     },
     "lookalike-test-00185": {
-      "latency_ms": 1999.7541279999496,
+      "latency_ms": 2647.9937340000106,
       "missing": []
     },
     "lookalike-test-00186": {
-      "latency_ms": 1993.0900449999172,
+      "latency_ms": 1908.1571420001637,
       "missing": []
     },
     "lookalike-test-00187": {
-      "latency_ms": 1897.131568000077,
+      "latency_ms": 2221.7600829999355,
       "missing": []
     },
     "lookalike-test-00188": {
-      "latency_ms": 1835.537788000238,
+      "latency_ms": 2038.129115000629,
       "missing": []
     },
     "lookalike-test-00189": {
-      "latency_ms": 2059.6549810002216,
+      "latency_ms": 2306.9569220006088,
       "missing": []
     },
     "lookalike-test-00190": {
-      "latency_ms": 2031.21610900007,
+      "latency_ms": 1905.7313849998536,
       "missing": []
     },
     "lookalike-test-00191": {
-      "latency_ms": 2167.217565000101,
+      "latency_ms": 2305.998703000114,
       "missing": []
     }
   },

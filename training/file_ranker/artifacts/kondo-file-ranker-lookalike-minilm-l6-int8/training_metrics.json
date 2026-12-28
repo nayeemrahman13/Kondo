@@ -15,11 +15,11 @@
       "cases": 224,
       "completed_steps": 456,
       "epoch": 1,
-      "map": 0.9985119047619048,
+      "map": 0.9992559523809524,
       "mrr": 1.0,
-      "ndcg": 0.9849498859615141,
+      "ndcg": 0.9852270593569361,
       "pairwise_accuracy": 0.9712532299741602,
-      "positive_rate": 0.3333333333333333,
+      "positive_rate": 0.33556547619047616,
       "top1": 0.8973214285714286
     },
     {
@@ -28,10 +28,10 @@
       "epoch": 2,
       "map": 1.0,
       "mrr": 1.0,
-      "ndcg": 0.9903674360398885,
-      "pairwise_accuracy": 0.9796511627906976,
-      "positive_rate": 0.3333333333333333,
-      "top1": 0.9330357142857143
+      "ndcg": 0.9921540331253552,
+      "pairwise_accuracy": 0.9809431524547804,
+      "positive_rate": 0.33556547619047616,
+      "top1": 0.9464285714285714
     }
   ],
   "learning_rate": 2e-05,
@@ -44,14 +44,14 @@
   "select_metric": "mrr",
   "train_cases": 1824,
   "train_pairs": 10944,
-  "train_seconds": 504.012,
+  "train_seconds": 434.404,
   "validation": {
     "cases": 224,
-    "map": 0.9985119047619048,
+    "map": 0.9992559523809524,
     "mrr": 1.0,
-    "ndcg": 0.9849498859615141,
+    "ndcg": 0.9852270593569361,
     "pairwise_accuracy": 0.9712532299741602,
-    "positive_rate": 0.3333333333333333,
+    "positive_rate": 0.33556547619047616,
     "top1": 0.8973214285714286
   },
   "validation_cases": 224
