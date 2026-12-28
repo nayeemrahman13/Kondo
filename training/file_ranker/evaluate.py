@@ -81,6 +81,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path("training/file_ranker/data/test.jsonl"))
     parser.add_argument("--trained", type=Path, default=Path("training/file_ranker/artifacts/kondo-file-ranker-minilm-l6-int8"))
+    parser.add_argument("--trained-name", default="trained-kondo-minilm-int8-onnx")
+    parser.add_argument("--fp32", type=Path, default=None)
+    parser.add_argument("--pytorch", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=Path("training/file_ranker/artifacts/evaluation-ml.json"))
     parser.add_argument("--max-cases", type=int, default=0)
     parser.add_argument("--extra-onnx", action="append", default=[], metavar="NAME=PATH")
@@ -89,10 +92,12 @@ def main() -> None:
     cases = load_cases(args.data)
     if args.max_cases:
         cases = cases[:args.max_cases]
+    fp32_path = args.fp32 or args.trained.parent / "kondo-file-ranker-minilm-l6-fp32"
+    pytorch_path = args.pytorch or args.trained.parent / "trained"
     scorers = [
-        ("trained-kondo-minilm-int8-onnx", OnnxScorer(args.trained)),
-        ("trained-kondo-minilm-fp32-onnx", OnnxScorer(args.trained.parent / "kondo-file-ranker-minilm-l6-fp32")),
-        ("trained-kondo-minilm-pytorch", TorchScorer(args.trained.parent / "trained")),
+        (args.trained_name, OnnxScorer(args.trained)),
+        (args.trained_name.replace("int8", "fp32"), OnnxScorer(fp32_path)),
+        (args.trained_name.replace("int8-onnx", "pytorch"), TorchScorer(pytorch_path)),
         ("cross-encoder/ms-marco-MiniLM-L6-v2", TorchScorer("cross-encoder/ms-marco-MiniLM-L6-v2")),
     ]
     for spec in args.extra_onnx:
@@ -106,7 +111,7 @@ def main() -> None:
         metrics, scores = evaluate_scorer(name, scorer, cases)
         output["results"].append(metrics)
         safe = name.replace("/", "__").replace(" ", "_")
-        score_path = args.output.parent / f"scores-{safe}.json"
+        score_path = args.output.parent / f"{args.output.stem}-scores-{safe}.json"
         score_path.write_text(json.dumps(scores, indent=2, sort_keys=True), encoding="utf-8")
         output["score_files"][name] = score_path.name
         print(json.dumps(metrics, sort_keys=True), flush=True)
