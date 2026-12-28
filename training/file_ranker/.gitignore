@@ -1,0 +1,4 @@
+.cache/
+artifacts/trained/
+artifacts/kondo-file-ranker-minilm-l6-fp32/
+artifacts/baseline-msmarco-minilm-l6-*/

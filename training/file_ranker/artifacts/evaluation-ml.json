@@ -1,0 +1,97 @@
+{
+  "cases": 192,
+  "results": [
+    {
+      "cases": 192,
+      "map": 0.9730902777777778,
+      "median_ms_per_candidate": 3.043396666669196,
+      "median_ms_per_query": 18.260380000015175,
+      "model": "trained-kondo-minilm-int8-onnx",
+      "model_bytes": 24018153,
+      "mrr": 0.9895833333333334,
+      "ndcg": 0.9884121443762246,
+      "p95_ms_per_query": 26.040956999963782,
+      "pairwise_accuracy": 0.9662162162162162,
+      "positive_rate": 0.3333333333333333,
+      "top1": 0.953125
+    },
+    {
+      "cases": 192,
+      "map": 0.9769965277777778,
+      "median_ms_per_candidate": 3.8745213333489423,
+      "median_ms_per_query": 23.247128000093653,
+      "model": "trained-kondo-minilm-fp32-onnx",
+      "model_bytes": 91945415,
+      "mrr": 0.9921875,
+      "ndcg": 0.9912595089273321,
+      "p95_ms_per_query": 33.27488299999004,
+      "pairwise_accuracy": 0.9710960960960962,
+      "positive_rate": 0.3333333333333333,
+      "top1": 0.96875
+    },
+    {
+      "cases": 192,
+      "map": 0.9769965277777778,
+      "median_ms_per_candidate": 6.913680833330697,
+      "median_ms_per_query": 41.48208499998418,
+      "model": "trained-kondo-minilm-pytorch",
+      "model_bytes": 91813492,
+      "mrr": 0.9921875,
+      "ndcg": 0.9912595089273321,
+      "p95_ms_per_query": 56.972822000034284,
+      "pairwise_accuracy": 0.9710960960960962,
+      "positive_rate": 0.3333333333333333,
+      "top1": 0.96875
+    },
+    {
+      "cases": 192,
+      "map": 0.9565972222222222,
+      "median_ms_per_candidate": 7.2625933333370085,
+      "median_ms_per_query": 43.57556000002205,
+      "model": "cross-encoder/ms-marco-MiniLM-L6-v2",
+      "model_bytes": 90854404,
+      "mrr": 0.9635416666666666,
+      "ndcg": 0.970697703542862,
+      "p95_ms_per_query": 66.99135799999567,
+      "pairwise_accuracy": 0.9241741741741741,
+      "positive_rate": 0.3333333333333333,
+      "top1": 0.859375
+    },
+    {
+      "cases": 192,
+      "map": 0.9539930555555555,
+      "median_ms_per_candidate": 3.1693709999937405,
+      "median_ms_per_query": 19.016225999962444,
+      "model": "cross-encoder/ms-marco-MiniLM-L6-v2-int8-perchannel-onnx",
+      "model_bytes": 24110966,
+      "mrr": 0.9609375,
+      "ndcg": 0.9678260930721053,
+      "p95_ms_per_query": 27.616947999945296,
+      "pairwise_accuracy": 0.9234234234234234,
+      "positive_rate": 0.3333333333333333,
+      "top1": 0.84375
+    },
+    {
+      "cases": 192,
+      "map": 0.9561631944444445,
+      "median_ms_per_candidate": 42.86537850000135,
+      "median_ms_per_query": 257.1922710000081,
+      "model": "BAAI/bge-reranker-base",
+      "model_bytes": 1112177668,
+      "mrr": 0.9713541666666666,
+      "ndcg": 0.9697005718071791,
+      "p95_ms_per_query": 358.46682399994734,
+      "pairwise_accuracy": 0.8986486486486487,
+      "positive_rate": 0.3333333333333333,
+      "top1": 0.859375
+    }
+  ],
+  "score_files": {
+    "BAAI/bge-reranker-base": "scores-BAAI__bge-reranker-base.json",
+    "cross-encoder/ms-marco-MiniLM-L6-v2": "scores-cross-encoder__ms-marco-MiniLM-L6-v2.json",
+    "cross-encoder/ms-marco-MiniLM-L6-v2-int8-perchannel-onnx": "scores-cross-encoder__ms-marco-MiniLM-L6-v2-int8-perchannel-onnx.json",
+    "trained-kondo-minilm-fp32-onnx": "scores-trained-kondo-minilm-fp32-onnx.json",
+    "trained-kondo-minilm-int8-onnx": "scores-trained-kondo-minilm-int8-onnx.json",
+    "trained-kondo-minilm-pytorch": "scores-trained-kondo-minilm-pytorch.json"
+  }
+}
