@@ -99,6 +99,7 @@ def main() -> None:
         name, path = spec.split("=", 1)
         scorers.append((name, OnnxScorer(path)))
     scorers.append(("BAAI/bge-reranker-base", TorchScorer("BAAI/bge-reranker-base")))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     output = {"cases": len(cases), "results": [], "score_files": {}}
     for name, scorer in scorers:
         print(f"evaluating {name}", flush=True)
@@ -109,7 +110,6 @@ def main() -> None:
         score_path.write_text(json.dumps(scores, indent=2, sort_keys=True), encoding="utf-8")
         output["score_files"][name] = score_path.name
         print(json.dumps(metrics, sort_keys=True), flush=True)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(output, indent=2, sort_keys=True), encoding="utf-8")
 
 
