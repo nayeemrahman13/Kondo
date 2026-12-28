@@ -22,6 +22,8 @@ def quality_keys(metrics):
 def correct_ids(cases, scores):
     correct = set()
     for case in cases:
+        if case["case_id"] not in scores:
+            continue
         labels = [int(c["label"]) for c in case["candidates"]]
         best_label = max(labels)
         best_indices = {i for i, label in enumerate(labels) if label == best_label}
@@ -58,7 +60,8 @@ def main() -> None:
         score_file = args.ml.parent / ml["score_files"][name]
         full_scores = json.loads(score_file.read_text())
         subset_scores = {key: value for key, value in full_scores.items() if key in d1_ids}
-        subset = ranking_metrics(d1_cases, subset_scores)
+        subset_cases = [case for case in d1_cases if case["case_id"] in subset_scores]
+        subset = ranking_metrics(subset_cases, subset_scores)
         full_test = {key: result.get(key) for key in ["cases", "top1", "mrr", "ndcg", "map", "median_ms_per_query", "p95_ms_per_query", "model_bytes"]}
         if name in benchmark_rows:
             for key in ["median_ms_per_query", "p95_ms_per_query", "model_bytes"]:
@@ -91,12 +94,14 @@ def main() -> None:
             other_scores = json.loads((args.ml.parent / ml["score_files"][name]).read_text())
             other_correct = correct_ids(all_cases, other_scores)
             other_correct_subset = correct_ids(d1_cases, other_scores)
+            full_compared = sum(case["case_id"] in trained_scores and case["case_id"] in other_scores for case in all_cases)
             comparisons.append({
                 "against": name,
                 "trained_only_full": len(trained_correct - other_correct),
                 "other_only_full": len(other_correct - trained_correct),
                 "trained_only_d1_subset": len(trained_correct_subset - other_correct_subset),
                 "other_only_d1_subset": len(other_correct_subset - trained_correct_subset),
+                "full_cases": full_compared,
             })
         d1_correct_subset = correct_ids(d1_cases, d1["scores"])
         comparisons.append({
@@ -117,8 +122,9 @@ def main() -> None:
         subset_cases = [case for case in all_cases if case["scenario"] == scenario]
         row = {"scenario": scenario, "cases": len(subset_cases)}
         for name, table in score_tables.items():
-            subset_scores = {case["case_id"]: table[case["case_id"]] for case in subset_cases}
-            row[name] = ranking_metrics(subset_cases, subset_scores)["top1"]
+            scored_cases = [case for case in subset_cases if case["case_id"] in table]
+            subset_scores = {case["case_id"]: table[case["case_id"]] for case in scored_cases}
+            row[name] = ranking_metrics(scored_cases, subset_scores)["top1"] if scored_cases else None
         scenario_rows.append(row)
 
     training_metrics = {}
@@ -213,7 +219,7 @@ def main() -> None:
                 other_only = comparison["other_only_d1_subset"]
                 label = comparison["against"] + " (d1 subset)"
             else:
-                cases = len(all_cases)
+                cases = comparison.get("full_cases", len(all_cases))
                 trained_only = comparison["trained_only_full"]
                 other_only = comparison["other_only_full"]
                 label = comparison["against"] + " (full test)"
