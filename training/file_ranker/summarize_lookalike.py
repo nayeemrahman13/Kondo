@@ -264,6 +264,7 @@ def main() -> None:
         "## Data separation and training",
         "",
         f"- The lookalike test uses the disjoint test people/company/airline vocabularies and test-only request templates. Exact query/candidate pair overlap with lookalike training data: {overlap if overlap is not None else 'not measured'}.",
+        "- Receipt requests phrased as proof of payment treat the matching paid invoice as strong because it is valid payment proof; receipt-specific wording keeps it a partial lookalike.",
         "- Training combined the original synthetic distribution with contrastive close-lookalike cases and a weighted positive-vs-negative pairwise margin loss. Validation cases were held out from training.",
         "- The comparison above scores every model on exactly the same held-out cases. d1 uses the exact pinned GGUF and the same batched `/v1/systemone` payload shape as Kondo's current `CandidateReranker.swift` path.",
     ]
