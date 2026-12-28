@@ -132,10 +132,11 @@ def iso_in_year(rng: random.Random, year: int) -> str:
 
 
 def instantiate(kind: str, rng: random.Random, vocab: dict[str, list[str]], *, entity: str | None = None,
-                year: int | None = None, generic: bool = False) -> Candidate:
-    person = rng.choice(vocab["people"])
-    company = entity or rng.choice(vocab["companies"])
-    airline = rng.choice(vocab["airlines"])
+                year: int | None = None, generic: bool = False, person_name: str | None = None,
+                company_name: str | None = None, airline_name: str | None = None) -> Candidate:
+    person = person_name or rng.choice(vocab["people"])
+    company = company_name or entity or rng.choice(vocab["companies"])
+    airline = airline_name or rng.choice(vocab["airlines"])
     university = rng.choice(vocab["universities"])
     event = rng.choice(vocab["events"])
     year = year or rng.choice([2024, 2025, 2026])
@@ -280,6 +281,18 @@ SCENARIOS: list[tuple[str, str, list[str]]] = [
 ]
 
 
+LOOKALIKE_SCENARIOS: list[tuple[str, str, str]] = [
+    ("unpaid_invoice_close_paid", "unpaid_invoice", "paid_invoice"),
+    ("paid_invoice_close_unpaid", "paid_invoice", "unpaid_invoice"),
+    ("lease_close_signed_contract", "lease", "signed_contract"),
+    ("signed_contract_close_lease", "signed_contract", "lease"),
+    ("signed_contract_close_unsigned", "signed_contract", "unsigned_contract"),
+    ("boarding_pass_close_itinerary", "boarding_pass", "itinerary"),
+    ("medical_bill_close_eob", "medical_bill", "insurance_explanation"),
+    ("receipt_close_paid_invoice", "receipt", "paid_invoice"),
+]
+
+
 def phrase_for(kind: str, rng: random.Random) -> str:
     return rng.choice(PHRASES[kind])
 
@@ -340,6 +353,74 @@ def make_case(idx: int, scenario: str, target_kind: str, negative_kinds: list[st
     return Case(f"{split}-{idx:05d}", scenario, query, candidates)
 
 
+def negative_kinds_for(target_kind: str) -> list[str]:
+    for _, kind, negatives in SCENARIOS:
+        if kind == target_kind:
+            return negatives
+    return ["manual", "photo", "research_paper", "receipt"]
+
+
+def make_lookalike_case(idx: int, scenario: str, target_kind: str, foil_kind: str, rng: random.Random,
+                        vocab: dict[str, list[str]], split: str, prefix: str) -> Case:
+    person = rng.choice(vocab["people"])
+    company = rng.choice(vocab["companies"])
+    airline = rng.choice(vocab["airlines"])
+    year = rng.choice([2024, 2025, 2026])
+    shared = {
+        "person_name": person,
+        "company_name": company,
+        "airline_name": airline,
+    }
+
+    target = instantiate(target_kind, rng, vocab, year=year, **shared)
+    target.label = 4
+
+    strong = copy.deepcopy(target)
+    stem, dot, ext = strong.name.rpartition(".")
+    strong.name = f"{stem}-copy.{ext}" if dot else strong.name + "-copy"
+    strong.snippet = strong.snippet.split(".")[0] + "."
+    strong.label = 3
+
+    foil = instantiate(foil_kind, rng, vocab, year=year, **shared)
+    if foil.kind == "insurance_explanation":
+        foil.snippet = (f"Explanation of benefits from {company} for {person}. This is not a bill. "
+                        "Plan payment, patient responsibility, deductible, and claim processing details.")
+    foil.label = 2
+
+    wrong_year = max(2022, target.year - rng.choice([1, 2]))
+    same_kind = instantiate_distinct_entity(target_kind, rng, vocab, excluded=target.entity, year=wrong_year)
+    same_kind.label = 2
+
+    negatives = [kind for kind in negative_kinds_for(target_kind) if kind != foil_kind]
+    weak_kind = negatives[0] if negatives else "manual"
+    weak = instantiate(weak_kind, rng, vocab, year=year, **shared)
+    weak.label = 1 if weak.category == target.category or weak.entity == target.entity else 0
+
+    unrelated_pool = negatives[1:] or ["photo", "manual"]
+    unrelated = instantiate(rng.choice(unrelated_pool), rng, vocab)
+    unrelated.label = 0
+
+    candidates = [target, strong, foil, same_kind, weak, unrelated]
+    rng.shuffle(candidates)
+    query = make_query(target_kind, rng, split, upload=rng.random() < 0.55)
+    if target_kind in {"resume", "lease", "insurance_card"}:
+        query = f"{query} for {target.entity}"
+    else:
+        query = f"{query} from {target.entity}"
+    return Case(f"{prefix}-{idx:05d}", scenario, query, candidates)
+
+
+def generate_lookalikes(count: int, split: str, seed: int, prefix: str) -> list[Case]:
+    rng = random.Random(seed)
+    vocab = VOCABS["train" if split == "train" else "test"]
+    cases = []
+    for idx in range(count):
+        scenario, target_kind, foil_kind = LOOKALIKE_SCENARIOS[idx % len(LOOKALIKE_SCENARIOS)]
+        cases.append(make_lookalike_case(idx, scenario, target_kind, foil_kind, rng, vocab, split, prefix))
+    rng.shuffle(cases)
+    return cases
+
+
 def generate(count: int, split: str, seed: int) -> list[Case]:
     rng = random.Random(seed)
     vocab = VOCABS["train" if split == "train" else "test"]
@@ -364,11 +445,20 @@ def main() -> None:
     parser.add_argument("--train-cases", type=int, default=800)
     parser.add_argument("--validation-cases", type=int, default=128)
     parser.add_argument("--test-cases", type=int, default=192)
+    parser.add_argument("--lookalike-train-cases", type=int, default=512)
+    parser.add_argument("--lookalike-validation-cases", type=int, default=96)
+    parser.add_argument("--lookalike-test-cases", type=int, default=192)
     args = parser.parse_args()
     write_jsonl(generate(args.train_cases, "train", 20261227), args.out / "train.jsonl")
     write_jsonl(generate(args.validation_cases, "test", 20261228), args.out / "validation.jsonl")
     write_jsonl(generate(args.test_cases, "test", 20261229), args.out / "test.jsonl")
-    print(f"wrote {args.train_cases}/{args.validation_cases}/{args.test_cases} cases to {args.out}")
+    write_jsonl(generate_lookalikes(args.lookalike_train_cases, "train", 20261230, "lookalike-train"), args.out / "lookalike_train.jsonl")
+    write_jsonl(generate_lookalikes(args.lookalike_validation_cases, "test", 20261231, "lookalike-validation"), args.out / "lookalike_validation.jsonl")
+    write_jsonl(generate_lookalikes(args.lookalike_test_cases, "test", 20261232, "lookalike-test"), args.out / "lookalike_test.jsonl")
+    print(
+        f"wrote {args.train_cases}/{args.validation_cases}/{args.test_cases} standard cases and "
+        f"{args.lookalike_train_cases}/{args.lookalike_validation_cases}/{args.lookalike_test_cases} lookalike cases to {args.out}"
+    )
 
 
 if __name__ == "__main__":
