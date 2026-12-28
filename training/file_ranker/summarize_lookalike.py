@@ -129,7 +129,7 @@ def main() -> None:
     if wrong_delta > 0 and mrr_delta > 0:
         verdict = (f"Retraining helped on the unseen close-lookalike test: wrong-first fell from "
                    f"{previous['wrong_first']} to {trained['wrong_first']} of {len(cases)}, while MRR rose by "
-                   f"{mrr_delta:.3f}; strict exact-file top-1 changed by {top1_delta:.3f}.")
+                   f"{mrr_delta:.3f}; strict exact-file top-1 changed by {top1_delta:+.3f}.")
     elif wrong_delta > 0:
         verdict = (f"Retraining had mixed value: wrong-first fell from {previous['wrong_first']} to "
                    f"{trained['wrong_first']} of {len(cases)}, but MRR did not improve.")
