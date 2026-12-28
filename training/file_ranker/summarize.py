@@ -213,10 +213,13 @@ def main() -> None:
             "| Scenario | Trained int8 | MS MARCO MiniLM | BGE reranker base |",
             "| --- | ---: | ---: | ---: |",
         ]
+        def metric_text(value):
+            return "—" if value is None else f"{value:.3f}"
+
         for row in scenario_rows:
-            lines.append("| {scenario} | {trained:.3f} | {ms:.3f} | {bge:.3f} |".format(
-                scenario=row["scenario"], trained=row.get("trained-kondo-minilm-int8-onnx", 0),
-                ms=row.get("cross-encoder/ms-marco-MiniLM-L6-v2", 0), bge=row.get("BAAI/bge-reranker-base", 0)))
+            lines.append("| {scenario} | {trained} | {ms} | {bge} |".format(
+                scenario=row["scenario"], trained=metric_text(row.get("trained-kondo-minilm-int8-onnx")),
+                ms=metric_text(row.get("cross-encoder/ms-marco-MiniLM-L6-v2")), bge=metric_text(row.get("BAAI/bge-reranker-base"))))
 
     if comparisons:
         lines += [
