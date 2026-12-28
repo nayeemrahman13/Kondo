@@ -3,7 +3,11 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 PYTHON="${PYTHON:-python3}"
 
-$PYTHON training/file_ranker/generate_data.py --out training/file_ranker/data --lookalike-train-cases 1024
+$PYTHON training/file_ranker/generate_data.py \
+  --out training/file_ranker/data \
+  --lookalike-train-cases 1024 \
+  --lookalike-validation-cases 96 \
+  --lookalike-test-cases 192
 $PYTHON training/file_ranker/train.py \
   --data training/file_ranker/data \
   --output training/file_ranker/artifacts/trained-lookalike \

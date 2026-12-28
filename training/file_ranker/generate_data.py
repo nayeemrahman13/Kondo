@@ -493,16 +493,19 @@ def main() -> None:
     parser.add_argument("--train-cases", type=int, default=800)
     parser.add_argument("--validation-cases", type=int, default=128)
     parser.add_argument("--test-cases", type=int, default=192)
-    parser.add_argument("--lookalike-train-cases", type=int, default=512)
-    parser.add_argument("--lookalike-validation-cases", type=int, default=96)
-    parser.add_argument("--lookalike-test-cases", type=int, default=192)
+    parser.add_argument("--lookalike-train-cases", type=int, default=0)
+    parser.add_argument("--lookalike-validation-cases", type=int, default=0)
+    parser.add_argument("--lookalike-test-cases", type=int, default=0)
     args = parser.parse_args()
     write_jsonl(generate(args.train_cases, "train", 20261227), args.out / "train.jsonl")
     write_jsonl(generate(args.validation_cases, "test", 20261228), args.out / "validation.jsonl")
     write_jsonl(generate(args.test_cases, "test", 20261229), args.out / "test.jsonl")
-    write_jsonl(generate_lookalikes(args.lookalike_train_cases, "train", 20261230, "lookalike-train"), args.out / "lookalike_train.jsonl")
-    write_jsonl(generate_lookalikes(args.lookalike_validation_cases, "test", 20261231, "lookalike-validation"), args.out / "lookalike_validation.jsonl")
-    write_jsonl(generate_lookalikes(args.lookalike_test_cases, "test", 20261232, "lookalike-test"), args.out / "lookalike_test.jsonl")
+    if args.lookalike_train_cases:
+        write_jsonl(generate_lookalikes(args.lookalike_train_cases, "train", 20261230, "lookalike-train"), args.out / "lookalike_train.jsonl")
+    if args.lookalike_validation_cases:
+        write_jsonl(generate_lookalikes(args.lookalike_validation_cases, "test", 20261231, "lookalike-validation"), args.out / "lookalike_validation.jsonl")
+    if args.lookalike_test_cases:
+        write_jsonl(generate_lookalikes(args.lookalike_test_cases, "test", 20261232, "lookalike-test"), args.out / "lookalike_test.jsonl")
     print(
         f"wrote {args.train_cases}/{args.validation_cases}/{args.test_cases} standard cases and "
         f"{args.lookalike_train_cases}/{args.lookalike_validation_cases}/{args.lookalike_test_cases} lookalike cases to {args.out}"
