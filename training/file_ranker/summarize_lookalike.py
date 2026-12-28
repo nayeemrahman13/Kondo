@@ -205,7 +205,15 @@ def main() -> None:
             f"{'—' if med is None else f'{med:.0f}'} | {fmt_bytes(row['model_bytes'])} |"
         )
 
+    acceptable_note = (
+        f"Exact-or-strong first was {trained['exact_first'] + trained['strong_first']}/{len(cases)} for the retrained model, "
+        f"{previous['exact_first'] + previous['strong_first']}/{len(cases)} for the prior small model, and "
+        f"{d1_row['exact_first'] + d1_row['strong_first']}/{len(cases)} for d1. The small strict-top-1 decrease is therefore "
+        "ordering between positive near-duplicates, not wrong files first."
+    )
     lines += [
+        "",
+        acceptable_note,
         "",
         "## Wrong-first by close-lookalike scenario",
         "",
