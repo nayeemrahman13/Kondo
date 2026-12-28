@@ -36,6 +36,19 @@ def correct_ids(cases, scores, only_ids=None):
     return correct
 
 
+def first_label_counts(cases, scores):
+    counts = {label: 0 for label in range(5)}
+    total = 0
+    for case in cases:
+        values = scores.get(case["case_id"])
+        if values is None:
+            continue
+        predicted = max(range(len(values)), key=lambda i: values[i])
+        counts[int(case["candidates"][predicted]["label"])] += 1
+        total += 1
+    return counts, total
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path("training/file_ranker/data/test.jsonl"))
@@ -77,16 +90,25 @@ def main() -> None:
         if name in benchmark_rows:
             for key in ["median_ms_per_query", "p95_ms_per_query", "model_bytes"]:
                 full_test[key] = benchmark_rows[name][key]
+        subset_first_labels, subset_first_total = first_label_counts(d1_cases, full_scores)
+        full_first_labels, full_first_total = first_label_counts(all_cases, full_scores)
         rows.append({
             "model": name,
             "full_test": full_test,
             "d1_subset": quality_keys(subset),
+            "d1_subset_first_labels": subset_first_labels,
+            "d1_subset_first_total": subset_first_total,
+            "full_first_labels": full_first_labels,
+            "full_first_total": full_first_total,
         })
     d1_subset_metrics = ranking_metrics(d1_cases, d1["scores"])
+    d1_first_labels, d1_first_total = first_label_counts(d1_cases, d1["scores"])
     rows.append({
         "model": d1["metrics"]["model"],
         "full_test": None,
         "d1_subset": quality_keys(d1_subset_metrics),
+        "d1_subset_first_labels": d1_first_labels,
+        "d1_subset_first_total": d1_first_total,
         "speed": {key: d1["metrics"][key] for key in ["median_ms_per_query", "p95_ms_per_query", "model_bytes", "startup_seconds"]},
     })
 
@@ -189,6 +211,23 @@ def main() -> None:
         subset = row["d1_subset"]
         lines.append("| {model} | {top1:.3f} | {mrr:.3f} | {ndcg:.3f} | {mapv:.3f} |".format(
             model=row["model"], top1=subset["top1"], mrr=subset["mrr"], ndcg=subset["ndcg"], mapv=subset["map"]))
+
+    lines += [
+        "",
+        "## First-file outcome on the exact d1 comparison subset",
+        "",
+        "Top-1 is strict: the first file must be the synthetic exact target (label 4). MRR and MAP treat strong (label 3) and exact (label 4) files as acceptable; because every case includes a strong near-duplicate, MRR can be 1.000 even when the exact target is not first. Wrong-first here means the first file is irrelevant, weak, or partial (labels 0-2).",
+        "",
+        "| Model | Exact first | Strong first | Wrong first |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for row in rows:
+        counts = row["d1_subset_first_labels"]
+        total = row["d1_subset_first_total"]
+        exact = counts[4]
+        strong = counts[3]
+        wrong = counts[0] + counts[1] + counts[2]
+        lines.append(f"| {row['model']} | {exact}/{total} ({exact / total:.3f}) | {strong}/{total} ({strong / total:.3f}) | {wrong}/{total} ({wrong / total:.3f}) |")
 
     lines += [
         "",
